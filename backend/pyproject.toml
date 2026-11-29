@@ -2,14 +2,44 @@
 name = "gazi-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "arq>=0.28.0",
+    "asyncpg>=0.32.0",
+    "cryptography>=50.0.2",
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pyjwt>=2.15.1",
+    "structlog>=26.1.0",
+    "uvicorn>=0.55.0",
+]
 
 [dependency-groups]
 dev = [
   "pytest>=8.3",
   "psycopg[binary]>=3.2",
+  "ruff>=0.17.6",
+  "mypy>=2.4.1",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependency idiom.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "app.core.auth.require_role"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["SIM117"]  # `with as_user(...)` then `with pytest.raises(...)` reads clearer nested
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true

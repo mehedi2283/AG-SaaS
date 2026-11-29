@@ -53,8 +53,7 @@ def dsn() -> Iterator[str]:
     admin_dsn = os.environ.get("GAZI_TEST_DSN")
     if not admin_dsn:
         pytest.fail(
-            "GAZI_TEST_DSN is not set. The RLS suite must run against a real Postgres; "
-            "it is never skipped silently.",
+            "GAZI_TEST_DSN is not set. The RLS suite must run against a real Postgres; it is never skipped silently.",
             pytrace=False,
         )
     db_name = f"gazi_rls_{uuid.uuid4().hex[:12]}"
