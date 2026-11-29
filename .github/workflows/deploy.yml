@@ -1,8 +1,12 @@
-# Manual deploy to production. Actions → Deploy → Run workflow.
+# Deploys to production on every push to main (docs-only changes skip it), or by hand:
+# Actions → Deploy → Run workflow.
 # The server key only runs infra/deploy.sh (forced command), see docs/runbooks/production.md.
 name: Deploy
 
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
