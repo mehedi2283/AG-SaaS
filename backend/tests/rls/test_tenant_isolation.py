@@ -27,6 +27,8 @@ READ_ROLE = {
     "replies": "viewer",
     "usage_logs": "admin",
     "audit_log": "admin",
+    "supplier_profiles": "viewer",
+    "buyer_companies": "viewer",
 }
 
 # A column each table lets `authenticated` UPDATE (used for no-op cross-tenant update attempts).
@@ -38,11 +40,12 @@ UPDATABLE = {
     "campaigns": "name",
     "leads": "title",
     "lead_duplicates": "resolution",
-    "generated_emails": "subject",
+    "generated_emails": "subject_1",
+    "supplier_profiles": "name",
     "replies": "draft_body",
     "webhook_endpoints": "revoked_at",
 }
-DELETABLE = ["memberships", "integrations", "sender_identities", "campaigns", "leads"]
+DELETABLE = ["memberships", "integrations", "sender_identities", "campaigns", "leads", "supplier_profiles"]
 
 
 # ---------------------------------------------------------------------------
@@ -496,3 +499,56 @@ def test_rows_cannot_reference_another_tenants_rows(conn: psycopg.Connection, se
             )
     finally:
         conn.execute("rollback")
+
+
+# ---------------------------------------------------------------------------
+# HubSpot campaign builder (202611290001)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("role", "allowed"), [("viewer", False), ("member", True)])
+def test_supplier_profile_write_needs_member(conn: psycopg.Connection, seed: Seed, role: str, allowed: bool) -> None:
+    stmt = "insert into public.supplier_profiles (name) values ('Manual supplier')"
+    with as_user(conn, seed.a.users[role], seed.a.id) as c:
+        if allowed:
+            c.execute(stmt)
+        else:
+            with pytest.raises(errors.InsufficientPrivilege):
+                c.execute(stmt)
+
+
+def test_buyer_companies_are_written_by_workers_only(conn: psycopg.Connection, seed: Seed) -> None:
+    stmt = "insert into public.buyer_companies (campaign_id, hubspot_company_id) values (%s, 'hs-2')"
+    with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute(stmt, [seed.a.rows["campaigns"]])
+    with as_worker(conn, seed.a.id) as c:
+        tid = scalar(c, stmt + " returning tenant_id", [seed.a.rows["campaigns"]])
+    assert tid == seed.a.id
+
+
+def test_hubspot_segment_import_needs_list_id(conn: psycopg.Connection, seed: Seed) -> None:
+    stmt = "insert into public.lead_imports (campaign_id, source, hubspot_list_id) values (%s, 'hubspot_segment', %s)"
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        c.execute(stmt, [seed.a.rows["campaigns"], "list-1"])
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        with pytest.raises(errors.CheckViolation):
+            c.execute(stmt, [seed.a.rows["campaigns"], None])
+
+
+def test_hubspot_integration_is_accepted(conn: psycopg.Connection, seed: Seed) -> None:
+    with as_user(conn, seed.a.users["admin"], seed.a.id) as c:
+        c.execute(
+            "insert into public.integrations (provider, config_ciphertext, config_nonce, dek_version)"
+            " values ('hubspot', '\\x00', %s, 1)",
+            [b"\x00" * 12],
+        )
+
+
+def test_lead_cannot_link_another_tenants_buyer_company(conn: psycopg.Connection, seed: Seed) -> None:
+    with as_worker(conn, seed.a.id) as c:
+        with pytest.raises(errors.ForeignKeyViolation):
+            c.execute(
+                "update public.leads set buyer_company_id = %s where id = %s",
+                [seed.b.rows["buyer_companies"], seed.a.rows["leads"]],
+            )

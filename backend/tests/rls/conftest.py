@@ -230,10 +230,20 @@ def _seed_tenant(conn: psycopg.Connection, slug: str) -> TenantSeed:
         [tid, t.rows["lead_imports"], t.rows["leads"], f"lee@{slug}-prospect.com"],
     )
     t.rows["generated_emails"] = ins(
-        "insert into public.generated_emails (tenant_id, lead_id, campaign_id, subject, body, personalization_1,"
+        "insert into public.generated_emails (tenant_id, lead_id, campaign_id, subject_1, body, personalization_1,"
         " prompt_template_id, prompt_version, model, status) values (%s, %s, %s, 'Hi', 'Body',"
         " 'Saw https://example.com', %s, 1, 'gpt-4o', 'ok') returning id",
         [tid, t.rows["leads"], t.rows["campaigns"], t.rows["prompt_templates"]],
+    )
+    t.rows["supplier_profiles"] = ins(
+        "insert into public.supplier_profiles (tenant_id, name, hubspot_company_id, fields, field_sources)"
+        " values (%s, 'Acme Foods', 'hs-1', '{\"moq\": \"500\"}', '{\"moq\": \"manual\"}') returning id",
+        [tid],
+    )
+    t.rows["buyer_companies"] = ins(
+        "insert into public.buyer_companies (tenant_id, campaign_id, hubspot_company_id, name)"
+        " values (%s, %s, 'hs-buyer-1', 'Buyer Co') returning id",
+        [tid, t.rows["campaigns"]],
     )
     t.webhook_token = f"tok_{slug}_{uuid.uuid4().hex}"
     t.rows["webhook_endpoints"] = ins(
