@@ -1,0 +1,19 @@
+# Override for a server whose own Nginx already serves other sites (see docs/runbooks/production.md,
+# "Sharing the server with other sites"). Turns off this repo's Nginx and Certbot containers and publishes the
+# web app and API on localhost only; the host Nginx proxies to them and holds the certificate.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.host.yml --env-file .env.production up -d --build
+services:
+  api:
+    ports: ["127.0.0.1:8100:8000"]
+    # This server's Supabase signs HS256 tokens, so the API needs the JWT secret (legacy path in core/auth.py).
+    secrets: [gazi_jwt_secret]
+  frontend:
+    ports: ["127.0.0.1:3100:3000"]
+  nginx:
+    profiles: ["disabled"]
+  certbot:
+    profiles: ["disabled"]
+
+secrets:
+  gazi_jwt_secret: { file: ./secrets/gazi_jwt_secret }

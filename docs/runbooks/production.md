@@ -135,3 +135,44 @@ decrypt workspaces' provider keys and signatures.
 
 Note: in Supabase's `.env`, also add `https://app.your-domain.com/account` to `ADDITIONAL_REDIRECT_URLS`, so
 password-reset links return people to the page where they set a new password.
+
+## Sharing the server with other sites
+
+If the server's own Nginx already serves other sites on 80/443 (as on the Husaina Global VPS, which also runs
+the old gazi_ai app), don't start this repo's Nginx and Certbot. `infra/docker-compose.host.yml` turns them off
+and publishes the web app on `127.0.0.1:3100` and the API on `127.0.0.1:8100`:
+
+- The host Nginx gets a site for the domain that sends `/api/` and `/webhooks/` and `/healthz` to `127.0.0.1:8100`,
+  `/auth/v1/` to Supabase's gateway on `127.0.0.1:8000`, and everything else to `127.0.0.1:3100`, with the same
+  rate limits and headers as `infra/nginx/gazi.conf.template`. Add `proxy_http_version 1.1;`: Supabase's gateway
+  (Envoy) answers HTTP/1.0 with "Upgrade Required". Certbot on the host issues the certificate (`certbot --nginx`).
+- Self-hosted Supabase signs HS256 tokens, so the API also needs `secrets/gazi_jwt_secret` (Supabase's
+  `JWT_SECRET`); the override mounts it.
+- The API runs as uid 10001: `chown 10001:10001 infra/secrets/*` and keep them `chmod 600`.
+- Supabase's supautils crashes the session on `grant ... to current_user` (first migration). Apply migrations
+  with `infra/deploy.sh`, which names the role instead.
+
+Start with:
+
+```
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.host.yml --env-file infra/.env.production up -d --build
+```
+
+## Deploying updates from GitHub
+
+`infra/deploy.sh` pulls `main`, applies migrations it hasn't applied yet (recorded in `ops.schema_migrations`),
+rebuilds and checks `/healthz`. The **Deploy** workflow (Actions → Deploy → Run workflow) runs it over SSH.
+
+One-time setup on the server (as root):
+
+1. If the migrations were applied by hand, record them once: `infra/deploy.sh --baseline`.
+2. Make a key that can only run the deploy script:
+   ```
+   ssh-keygen -t ed25519 -N "" -C github-deploy -f /root/.ssh/github_deploy
+   echo "restrict,command=\"$(pwd)/infra/deploy.sh\" $(cat /root/.ssh/github_deploy.pub)" >> /root/.ssh/authorized_keys
+   ```
+3. In GitHub, Settings → Secrets and variables → Actions, add:
+   - `DEPLOY_SSH_KEY`: the private key (`cat /root/.ssh/github_deploy`), then delete it from the server:
+     `rm /root/.ssh/github_deploy`
+   - `DEPLOY_HOST`: the server's IP address
+   - `DEPLOY_KNOWN_HOSTS`: the output of `ssh-keyscan -t ed25519 <server IP>`, run from your own PC

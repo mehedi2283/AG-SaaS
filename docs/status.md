@@ -4,7 +4,7 @@ Read this first in a new session, after `CLAUDE.md`. It holds what the first bui
 in the code: where things stand, what was found in the old n8n setup, open questions and the owner's
 preferences. Update it at the end of each session.
 
-Last updated: 2026-11-20 (full v1 build session).
+Last updated: 2026-11-29 (first production install and deploy pipeline).
 
 ## Where things stand
 
@@ -117,3 +117,8 @@ the workflow code and must be checked against a real event before the reply pipe
 - Python 3.13 can't install `pyyaml` without C++ build tools; run the backend with `UV_PYTHON=3.12`.
 - The current Stripe CLI needs `--events` on `stripe listen` (the subscription events in
   `app/domain/billing/service.py`).
+- 2026-11-29: production runs at https://app.husainaglobal.org on the Husaina Global VPS (Ubuntu 24.04, 2 vCPU,
+  8 GB), next to the old gazi_ai app (host Nginx, port 3000). Code in `/root/ag_saas`, Supabase in `/opt/supabase`,
+  started with `infra/docker-compose.host.yml` (see the runbook). Sign-up email confirmation is off until SMTP is
+  set up; SendGrid key is a placeholder; Stripe is in test mode. The KEK and the OpenAI key were exposed in a chat
+  and need rotating (the KEK must be re-wrapped, not just replaced: existing tenant DEKs are wrapped with it).
