@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+_EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+class BriefLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+
+
+class BriefLinkOut(BaseModel):
+    id: UUID
+    name: str
+    token_prefix: str
+    revoked_at: datetime | None
+    created_at: datetime
+    submissions: int
+
+
+class BriefLinkCreated(BriefLinkOut):
+    """Returned once. Gazi stores only a hash of the token."""
+
+    url_path: str
+
+
+class Choice(BaseModel):
+    id: str
+    name: str
+
+
+class BriefOptions(BaseModel):
+    workspace: str
+    hubspot_connected: bool
+    companies: list[Choice]
+    lead_lists: list[Choice]
+    gmail_accounts: list[str]  # none until Gmail sign-in exists
+
+
+class BriefIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sender: Literal["instantly", "personal"]
+    sender_email: str = Field(pattern=_EMAIL, max_length=320)
+    cc: str | None = Field(default=None, pattern=_EMAIL, max_length=320)
+    supplier: Choice
+    buyer: Choice
+    lead_list: Choice
+    prompt: str = Field(min_length=1, max_length=5000)
+    example: str | None = Field(default=None, max_length=10000)
+
+
+class BriefSubmissionOut(BaseModel):
+    id: UUID
+    link_id: UUID
+    payload: dict[str, Any]
+    created_at: datetime

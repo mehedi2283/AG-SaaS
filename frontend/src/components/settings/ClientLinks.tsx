@@ -1,0 +1,202 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+
+import { api, errorMessage } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
+
+type Link = { id: string; name: string; token_prefix: string; revoked_at: string | null; created_at: string; submissions: number };
+type Submission = { id: string; link_id: string; payload: Record<string, unknown>; created_at: string };
+
+export function ClientLinks() {
+  const { toast } = useWorkspace();
+  const [links, setLinks] = useState<Link[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [newUrl, setNewUrl] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState<{ id: string; items: Submission[] | null } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setLinks(await api<Link[]>("/v1/brief-links"));
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(errorMessage(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function create(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const created = await api<Link & { url_path: string }>("/v1/brief-links", {
+        method: "POST",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      setNewUrl(`${window.location.origin}${created.url_path}`);
+      setCopied(false);
+      setName("");
+      await load();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(link: Link) {
+    if (!window.confirm(`Turn off the link for ${link.name}? It stops working straight away.`)) return;
+    try {
+      await api(`/v1/brief-links/${link.id}/revoke`, { method: "POST" });
+      toast(`Turned off the link for ${link.name}`);
+      await load();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    }
+  }
+
+  async function show(link: Link) {
+    if (open?.id === link.id) return setOpen(null);
+    setOpen({ id: link.id, items: null });
+    try {
+      const items = await api<Submission[]>(`/v1/brief-submissions?link_id=${link.id}`);
+      setOpen({ id: link.id, items });
+    } catch (e) {
+      setOpen(null);
+      toast(errorMessage(e), "error");
+    }
+  }
+
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2 className="section-title">Client links</h2>
+        <p className="muted small">
+          A private link to the campaign setup page. Anyone with it can fill it in without signing in, and sees this
+          workspace&apos;s HubSpot companies and lists.
+        </p>
+      </div>
+      {loadError && <p className="notice notice-error">{loadError}</p>}
+
+      <form className="row-panel" onSubmit={create} style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+        <div className="field" style={{ flex: 1 }}>
+          <label htmlFor="cl-name">Client name</label>
+          <input id="cl-name" className="input" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <button className="btn btn-primary" type="submit" disabled={busy || !name.trim()}>
+          {busy ? "Creating…" : "Create link"}
+        </button>
+      </form>
+
+      {newUrl && (
+        <div className="row-panel">
+          <div className="reveal" role="region" aria-label="New client link">
+            <strong>Copy this now. Gazi won&apos;t show it again.</strong>
+            <code>{newUrl}</code>
+            <div className="actions" style={{ display: "flex", gap: 8 }}>
+              <button
+                className="btn"
+                onClick={() => void navigator.clipboard.writeText(newUrl).then(() => setCopied(true))}
+              >
+                {copied ? "Link copied" : "Copy link"}
+              </button>
+              <button className="btn btn-quiet" onClick={() => setNewUrl(null)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="rows">
+        {links?.length === 0 && <p className="muted small">No client links yet.</p>}
+        {links?.map((link) => (
+          <div className="row" key={link.id}>
+            <div className="row-main">
+              <div>
+                <div className="row-name">{link.name}</div>
+                <div className="row-status">
+                  <span className={link.revoked_at ? "dot" : "dot dot-on"} aria-hidden="true" />
+                  <span className={link.revoked_at ? "muted" : undefined}>
+                    {link.revoked_at ? "Turned off" : "Active"}, <span className="num">{link.token_prefix}…</span>,{" "}
+                    {link.submissions} {link.submissions === 1 ? "answer" : "answers"}
+                  </span>
+                </div>
+              </div>
+              <div className="row-actions">
+                {link.submissions > 0 && (
+                  <button className="btn btn-quiet" onClick={() => void show(link)}>
+                    {open?.id === link.id ? "Hide answers" : "View answers"}
+                  </button>
+                )}
+                {!link.revoked_at && (
+                  <button className="btn btn-quiet btn-danger" onClick={() => void revoke(link)}>
+                    Turn off
+                  </button>
+                )}
+              </div>
+            </div>
+            {open?.id === link.id && (
+              <div className="row-panel">
+                {open.items === null ? (
+                  <p className="muted small">Loading…</p>
+                ) : (
+                  open.items.map((s) => <Answer key={s.id} submission={s} />)
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Answer({ submission }: { submission: Submission }) {
+  const p = submission.payload as {
+    sender: string;
+    sender_email: string;
+    cc?: string | null;
+    supplier: { name: string };
+    buyer: { name: string };
+    lead_list: { name: string };
+    prompt: string;
+    example?: string | null;
+  };
+  return (
+    <dl className="facts" style={{ marginBottom: 16 }}>
+      <dt>Sent</dt>
+      <dd>{new Date(submission.created_at).toLocaleString()}</dd>
+      <dt>Sender</dt>
+      <dd>
+        {p.sender_email} ({p.sender === "instantly" ? "Instantly" : "Personal Gmail"})
+      </dd>
+      {p.cc && (
+        <>
+          <dt>Cc</dt>
+          <dd>{p.cc}</dd>
+        </>
+      )}
+      <dt>Supplier</dt>
+      <dd>{p.supplier.name}</dd>
+      <dt>Buyer</dt>
+      <dd>{p.buyer.name}</dd>
+      <dt>Lead list</dt>
+      <dd>{p.lead_list.name}</dd>
+      <dt>Prompt</dt>
+      <dd style={{ whiteSpace: "pre-wrap" }}>{p.prompt}</dd>
+      {p.example && (
+        <>
+          <dt>Example</dt>
+          <dd style={{ whiteSpace: "pre-wrap" }}>{p.example}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
