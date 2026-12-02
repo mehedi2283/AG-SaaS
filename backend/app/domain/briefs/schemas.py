@@ -65,6 +65,19 @@ class InstantlyAccountOut(BaseModel):
     active: bool
 
 
+class ExampleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    supplier_id: str = Field(min_length=1, max_length=40)
+    buyer_id: str = Field(min_length=1, max_length=40)
+    prompt: str = Field(min_length=1, max_length=5000)
+
+
+class ExampleOut(BaseModel):
+    subject: str
+    body: str
+    prompt_version: int
+
+
 class BriefSubmissionOut(BaseModel):
     id: UUID
     link_id: UUID

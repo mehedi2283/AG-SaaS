@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import httpx
 
 from app.providers.http import request
@@ -46,3 +48,35 @@ class HubSpotClient:
             {"id": str(r["listId"]), "name": str(r.get("name") or "")} for r in rows if r.get("objectTypeId") == "0-1"
         ]
         return sorted((x for x in lists if x["name"]), key=lambda x: x["name"].lower())
+
+    # The company fields an email can use. shortcut: a fixed list of HubSpot's standard fields; custom properties are
+    # skipped until someone needs them.
+    COMPANY_FIELDS = (
+        "name",
+        "domain",
+        "website",
+        "industry",
+        "description",
+        "about_us",
+        "city",
+        "state",
+        "country",
+        "numberofemployees",
+        "annualrevenue",
+        "type",
+        "founded_year",
+        "phone",
+    )
+
+    async def company(self, company_id: str) -> dict[str, str]:
+        """One company's filled-in fields (empty ones left out)."""
+        data = await request(
+            self._http,
+            "hubspot",
+            "GET",
+            f"{BASE}/crm/v3/objects/companies/{quote(company_id, safe='')}",
+            headers=self._headers,
+            params={"properties": ",".join(self.COMPANY_FIELDS)},
+        )
+        props = (data or {}).get("properties") or {}
+        return {k: str(v).strip() for k, v in props.items() if k in self.COMPANY_FIELDS and v not in (None, "")}

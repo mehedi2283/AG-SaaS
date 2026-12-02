@@ -40,6 +40,8 @@ export default function CampaignBriefPage() {
   >([]);
   const [checking, setChecking] = useState(false);
   const [mailboxError, setMailboxError] = useState<string | null>(null);
+  const [writing, setWriting] = useState(false);
+  const [exampleError, setExampleError] = useState<string | null>(null);
   const [gmail, setGmail] = useState("");
   const [cc, setCc] = useState("");
   const [supplier, setSupplier] = useState("");
@@ -68,6 +70,35 @@ export default function CampaignBriefPage() {
   }, [token]);
 
   const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
+
+  async function writeExample() {
+    if (
+      example.trim() &&
+      !window.confirm("Replace the example with a new one?")
+    )
+      return;
+    setWriting(true);
+    setExampleError(null);
+    try {
+      const r = await call(`${encodeURIComponent(token)}/example`, {
+        method: "POST",
+        body: JSON.stringify({
+          supplier_id: supplier,
+          buyer_id: buyer,
+          prompt: prompt.trim(),
+        }),
+      });
+      if (!r.ok) return setExampleError(await problem(r));
+      const draft = (await r.json()) as { subject: string; body: string };
+      setExample(`Subject: ${draft.subject}\n\n${draft.body}`);
+    } catch {
+      setExampleError(
+        "Gazi didn't respond. Check your connection and try again.",
+      );
+    } finally {
+      setWriting(false);
+    }
+  }
 
   // Checks the typed address against the workspace's Instantly accounts, then adds it.
   async function addMailbox() {
@@ -406,17 +437,48 @@ export default function CampaignBriefPage() {
         </div>
 
         <div className="field">
-          <label htmlFor="b-example">Example</label>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <label htmlFor="b-example">Example</label>
+            <button
+              className="btn"
+              type="button"
+              disabled={writing || !supplier || !buyer || !prompt.trim()}
+              onClick={() => void writeExample()}
+            >
+              {writing ? "Writing…" : example ? "Write again" : "Write example"}
+            </button>
+          </div>
           <textarea
             id="b-example"
             className="input textarea"
-            rows={6}
+            rows={10}
             value={example}
             onChange={(e) => setExample(e.target.value)}
+            aria-describedby="b-example-hint"
           />
-          <span className="hint">
-            Optional. An email you like, so Gazi can match its style.
-          </span>
+          {exampleError ? (
+            <span
+              id="b-example-hint"
+              className="hint"
+              role="alert"
+              style={{ color: "var(--danger)" }}
+            >
+              {exampleError}
+            </span>
+          ) : (
+            <span id="b-example-hint" className="hint">
+              Choose a supplier and a buyer and write the prompt, then Gazi
+              writes an example email from their HubSpot details. Edit it until
+              it reads right; Gazi matches it when writing the campaign.
+            </span>
+          )}
         </div>
 
         {error && (

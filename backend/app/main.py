@@ -33,10 +33,12 @@ from app.core.crypto import Crypto
 from app.core.errors import ServiceUnavailable, install_error_handlers
 from app.core.logging import configure_logging
 from app.db.pool import create_pool
+from app.llm.client import LlmClient
 from app.providers.gotrue import AuthAdmin, GoTrueAdmin
 from app.providers.stripe import BillingProvider, StripeBilling
 from app.queue import ArqQueue, JobQueue
 from app.webhooks.router import router as webhooks_router
+from app.workers.limits import RateLimiter
 
 log = structlog.get_logger()
 
@@ -93,6 +95,10 @@ def create_app(
             owned.append(app.state.http.aclose)
         else:
             app.state.http = http
+        # The client page's "Write example" calls the model from the API; it shares the workers' Redis rate limits.
+        app.state.llm = (
+            LlmClient(app.state.http, settings, RateLimiter(app.state.redis)) if app.state.redis is not None else None
+        )
         yield
         for close in reversed(owned):
             await close()

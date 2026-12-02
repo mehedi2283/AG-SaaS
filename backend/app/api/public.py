@@ -9,7 +9,15 @@ from fastapi import APIRouter, Depends, Request, status
 from app.api.deps import get_crypto, get_pool
 from app.core.crypto import Crypto
 from app.domain.briefs import service
-from app.domain.briefs.schemas import BriefIn, BriefOptions, InstantlyAccountIn, InstantlyAccountOut
+from app.domain.briefs.schemas import (
+    BriefIn,
+    BriefOptions,
+    ExampleIn,
+    ExampleOut,
+    InstantlyAccountIn,
+    InstantlyAccountOut,
+)
+from app.llm.client import LlmClient
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -50,3 +58,21 @@ async def check_instantly_account(
     http: httpx.AsyncClient = Depends(get_http),
 ) -> InstantlyAccountOut:
     return await service.check_instantly_account(pool, crypto, http, token, body)
+
+
+def get_llm(request: Request) -> LlmClient | None:
+    llm: LlmClient | None = request.app.state.llm
+    return llm
+
+
+@router.post("/brief/{token}/example")
+async def write_example(
+    token: str,
+    body: ExampleIn,
+    request: Request,
+    pool: asyncpg.Pool = Depends(get_pool),
+    crypto: Crypto = Depends(get_crypto),
+    http: httpx.AsyncClient = Depends(get_http),
+    llm: LlmClient | None = Depends(get_llm),
+) -> ExampleOut:
+    return await service.example(pool, crypto, http, llm, request.app.state.settings, token, body)
