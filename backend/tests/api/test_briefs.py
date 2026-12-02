@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -12,6 +13,7 @@ from app.core.config import Settings
 from app.core.crypto import Crypto
 from app.db.pool import create_pool
 from app.domain.briefs import service
+from app.llm.outputs import EmailStep
 from app.main import create_app
 from tests.api.conftest import FakeAuthAdmin, FakeQueue, Harness, auth, unique_slug
 from tests.rls.conftest import Seed
@@ -33,6 +35,13 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
                 ]
             },
         )
+    if request.url.path.startswith("/crm/v3/objects/companies/"):
+        cid = request.url.path.rsplit("/", 1)[1]
+        props = {
+            "1": {"name": "Foodco", "industry": "Food", "country": "UK", "phone": ""},
+            "2": {"name": "Jindal Home"},
+        }
+        return httpx.Response(200, json={"id": cid, "properties": props[cid]})
     if request.url.path == "/crm/v3/lists/search":
         return httpx.Response(
             200,
@@ -56,6 +65,19 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404)
 
 
+class FakeLlm:
+    """Answers with the queued drafts in order and remembers what it was asked."""
+
+    def __init__(self, *drafts: tuple[str, str]) -> None:
+        self.drafts = list(drafts)
+        self.calls: list[dict[str, Any]] = []
+
+    async def complete(self, pool: Any, tenant_id: Any, **kw: Any) -> Any:
+        self.calls.append(kw)
+        subject, body = self.drafts.pop(0)
+        return type("R", (), {"output": EmailStep(subject=subject, body=body)})()
+
+
 @pytest.fixture
 async def bapi(settings: Settings, crypto: Crypto, dsn: str) -> AsyncIterator[Harness]:
     service._options_cache.clear()
@@ -67,8 +89,11 @@ async def bapi(settings: Settings, crypto: Crypto, dsn: str) -> AsyncIterator[Ha
         app = create_app(settings, pool=pool, queue=queue, auth_admin=FakeAuthAdmin(), crypto=crypto, http=http)
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+            app.state.llm = None  # tests that need the model set a FakeLlm
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                yield Harness(client, queue, FakeAuthAdmin(), crypto, dsn)
+                h = Harness(client, queue, FakeAuthAdmin(), crypto, dsn)
+                h.app = app  # type: ignore[attr-defined]
+                yield h
     await pool.close()
 
 
@@ -179,3 +204,33 @@ async def test_instantly_check_without_instantly_says_so(bapi: Harness, seed: Se
     token = link["url_path"].removeprefix("/brief/")
     r = await bapi.client.post(f"/public/brief/{token}/instantly-account", json={"email": "a@b.co"})
     assert r.status_code == 422 and r.json()["error_code"] == "instantly_not_connected"
+
+
+async def test_example_is_written_from_both_companies_and_the_prompt(bapi: Harness, seed: Seed) -> None:
+    headers = await _workspace(bapi, seed, hubspot=True)
+    link = (await bapi.client.post("/v1/brief-links", json={"name": "Client"}, headers=headers)).json()
+    token = link["url_path"].removeprefix("/brief/")
+    llm = FakeLlm(
+        ("Spice for Foodco", "Hello, we make spice blends.\n\nBest regards,\nAbbas"),  # sign-off: the guard rejects it
+        ("Spice for Foodco", "Hello, we make spice blends. Could I send our catalogue?"),
+    )
+    bapi.app.state.llm = llm  # type: ignore[attr-defined]
+    body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Mention our organic range."}
+    r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 1
+    assert len(llm.calls) == 2 and "broke these rules" in llm.calls[1]["user"]
+    user = llm.calls[0]["user"]
+    assert "Mention our organic range." in user and "name: Jindal Home" in user
+    assert "industry: Food" in user and "phone" not in user  # empty HubSpot fields are left out
+    assert llm.calls[0]["ref_table"] == "brief_links" and llm.calls[0]["ref_id"] == UUID(link["id"])
+
+
+async def test_example_needs_the_model_and_hubspot(bapi: Harness, seed: Seed) -> None:
+    headers = await _workspace(bapi, seed, hubspot=False)
+    link = (await bapi.client.post("/v1/brief-links", json={"name": "Client"}, headers=headers)).json()
+    url = link["url_path"].replace("/brief/", "/public/brief/") + "/example"
+    body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Hi"}
+    assert (await bapi.client.post(url, json=body)).json()["error_code"] == "llm_unavailable"
+    bapi.app.state.llm = FakeLlm()  # type: ignore[attr-defined]
+    assert (await bapi.client.post(url, json=body)).json()["error_code"] == "hubspot_not_connected"

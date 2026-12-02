@@ -12,8 +12,10 @@ from uuid import UUID
 import asyncpg
 import httpx
 import structlog
+from arq import Retry
 
 from app.core.auth import TenantContext
+from app.core.config import Settings
 from app.core.crypto import Crypto
 from app.core.errors import NotFound, ServiceUnavailable, Unprocessable
 from app.db.tenant_tx import as_worker
@@ -25,11 +27,18 @@ from app.domain.briefs.schemas import (
     BriefOptions,
     BriefSubmissionOut,
     Choice,
+    ExampleIn,
+    ExampleOut,
     InstantlyAccountIn,
     InstantlyAccountOut,
 )
 from app.domain.integrations.secrets import provider_config
+from app.domain.tenants.service import resolve_ai_settings
 from app.domain.webhooks.endpoints import token_hash
+from app.llm.client import LlmClient
+from app.llm.guards import check_step
+from app.llm.outputs import EmailStep
+from app.llm.prompts import ensure_prompt
 from app.providers.http import ProviderError
 from app.providers.hubspot import HubSpotClient
 from app.providers.instantly import InstantlyClient
@@ -217,3 +226,80 @@ async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, to
             body.model_dump(mode="json"),
         )
     log.info("brief.submitted", link_id=str(link_id))
+
+
+_EXAMPLES_PER_HOUR = 30  # per link; each one is a paid model call
+
+
+def _describe(company: dict[str, str]) -> str:
+    return "\n".join(f"{k.replace('_', ' ')}: {v}" for k, v in company.items()) or "no details in HubSpot"
+
+
+async def example(
+    pool: asyncpg.Pool,
+    crypto: Crypto,
+    http: httpx.AsyncClient,
+    llm: LlmClient | None,
+    settings: Settings,
+    token: str,
+    body: ExampleIn,
+) -> ExampleOut:
+    """An example first email from the supplier to the buyer, written from their HubSpot details and the prompt."""
+    link_id, tenant_id, _ = await _resolve(pool, token)
+    if llm is None:
+        raise ServiceUnavailable("Gazi's AI isn't available right now.", code="llm_unavailable")
+    async with as_worker(pool, tenant_id) as conn:
+        recent = await conn.fetchval(
+            "select count(*) from public.usage_logs where ref_table = 'brief_links' and ref_id = $1"
+            " and created_at > now() - interval '1 hour'",
+            link_id,
+        )
+        if recent >= _EXAMPLES_PER_HOUR:
+            raise Unprocessable("Too many examples from this link. Try again later.", code="brief_rate_limited")
+        try:
+            config = await provider_config(conn, crypto, tenant_id, "hubspot")
+        except JobFailed as exc:
+            raise Unprocessable("HubSpot isn't connected to this workspace yet.", code="hubspot_not_connected") from exc
+        ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
+        prompt = await ensure_prompt(conn, "brief_example", ai.writing_model)
+    hubspot = HubSpotClient(http, config["api_key"])
+    try:
+        supplier, buyer = await hubspot.company(body.supplier_id), await hubspot.company(body.buyer_id)
+    except ProviderError as exc:
+        log.error("brief.hubspot_failed", status=exc.status, error_code="hubspot_failed")
+        raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
+
+    user = prompt.render(
+        {"instructions": body.prompt.strip(), "supplier": _describe(supplier), "buyer": _describe(buyer)}
+    )
+    problems: list[str] = []
+    for _ in range(2):  # one retry with the guard's findings fed back (rule 5: never trust the prompt alone)
+        feedback = f"\n\nYour last draft broke these rules, fix them: {'; '.join(problems)}" if problems else ""
+        try:
+            result = await llm.complete(
+                pool,
+                tenant_id,
+                model=ai.writing_model,
+                system=prompt.system,
+                user=user + feedback,
+                output=EmailStep,
+                temperature=prompt.temperature,
+                ref_table="brief_links",
+                ref_id=link_id,
+                job_id=None,
+            )
+        except Retry as exc:
+            raise ServiceUnavailable("Gazi's AI is busy. Try again in a minute.", code="llm_busy") from exc
+        except JobFailed as exc:
+            if exc.error_code == "llm_quota_exceeded":
+                raise Unprocessable(
+                    "This workspace has used its AI allowance for the month.", code="llm_quota_exceeded"
+                ) from exc
+            log.error("brief.example_failed", error_code=exc.error_code)
+            raise ServiceUnavailable("Gazi couldn't write an example. Try again.", code="llm_failed") from exc
+        draft: EmailStep = result.output
+        problems = check_step("email", 1, draft.subject, draft.body)
+        if not problems:
+            return ExampleOut(subject=draft.subject, body=draft.body, prompt_version=prompt.version)
+    log.warning("brief.example_rejected", problems=problems, error_code="llm_guard_failed")
+    raise Unprocessable("Gazi's example broke the writing rules twice. Try again.", code="llm_guard_failed")
