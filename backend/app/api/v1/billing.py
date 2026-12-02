@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncpg
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps import get_billing, tenant_db
+from app.api.deps import get_billing, get_pool, tenant_db
 from app.core.auth import TenantContext, current_tenant, require_role
 from app.core.config import Settings, app_settings
 from app.domain.billing import service
@@ -32,6 +32,19 @@ async def start_checkout(
 ) -> RedirectOut:
     """A Stripe Checkout page for the workspace's plan (with the free trial, the first time)."""
     return await service.start_checkout(conn, ctx, settings, billing)
+
+
+@router.post("/sync")
+async def sync_billing(
+    ctx: TenantContext = Depends(current_tenant),
+    pool: asyncpg.Pool = Depends(get_pool),
+    conn: asyncpg.Connection = Depends(tenant_db),
+    settings: Settings = Depends(app_settings),
+    billing: BillingProvider | None = Depends(get_billing),
+) -> BillingOut:
+    """Back from Checkout: ask Stripe for the subscription instead of waiting only for its webhook."""
+    await service.sync_subscription(pool, ctx, settings, billing)
+    return await service.get_billing(conn, settings, billing)
 
 
 @router.post("/portal")

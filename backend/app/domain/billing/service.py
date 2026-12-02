@@ -146,6 +146,14 @@ async def start_checkout(
         )
 
     customer_id = sub["stripe_customer_id"] if sub else None
+    if customer_id is not None:
+        # The webhook may not have told us yet: never start a second paid subscription for the same workspace.
+        latest = await provider.latest_subscription(customer_id)
+        if latest is not None and latest.get("status") in _LIVE:
+            raise Conflict(
+                "Stripe already has a subscription for this workspace. Refresh this page in a moment.",
+                code="already_subscribed",
+            )
     if customer_id is None:
         name = await repo.tenant_name(conn) or str(ctx.tenant_id)
         customer_id = await repo.save_customer(conn, await provider.create_customer(ctx.tenant_id, name))
@@ -164,6 +172,27 @@ async def start_checkout(
     )
     await record(conn, ctx, "billing.checkout_started", target_table="subscriptions", diff={"trial_days": trial_days})
     return RedirectOut(url=url)
+
+
+async def sync_subscription(
+    pool: asyncpg.Pool, ctx: TenantContext, settings: Settings, billing: BillingProvider | None
+) -> None:
+    """Read the subscription straight from Stripe, for when its webhook is late or never arrives (back from
+    Checkout). Same write path as the webhook; dated by the subscription's creation, so it never outranks one."""
+    provider = _require(settings, billing)
+    async with as_worker(pool, ctx.tenant_id) as conn:
+        sub = await repo.subscription(conn)
+    if sub is None or sub["stripe_customer_id"] is None:
+        return
+    obj = await provider.latest_subscription(sub["stripe_customer_id"])
+    if obj is None:
+        log.info("stripe.sync_no_subscription")
+        return
+    async with as_worker(pool, ctx.tenant_id) as conn:
+        applied = await repo.apply_subscription(
+            conn, **_subscription_fields(obj, settings), event_created=datetime.fromtimestamp(int(obj["created"]), UTC)
+        )
+    log.info("stripe.synced" if applied else "stripe.sync_stale", status=obj.get("status"))
 
 
 async def open_portal(
