@@ -11,6 +11,18 @@ const PROVIDERS: Record<Provider, Meta> = {
   instantly: { name: "Instantly", use: "Sends your email sequences", fields: [{ key: "api_key", label: "API key", secret: true }] },
   heyreach: { name: "HeyReach", use: "Sends your LinkedIn sequences", fields: [{ key: "api_key", label: "API key", secret: true }] },
   apollo: { name: "Apollo", use: "Finds and enriches buyers", fields: [{ key: "api_key", label: "API key", secret: true }] },
+  hubspot: {
+    name: "HubSpot",
+    use: "Your suppliers, buyers and lead lists",
+    fields: [
+      {
+        key: "api_key",
+        label: "Private app access token",
+        secret: true,
+        hint: "In HubSpot: Settings → Integrations → Private apps. Starts with pat-.",
+      },
+    ],
+  },
   calendly: {
     name: "Calendly",
     use: "Your booking link, and calls that get booked",
@@ -20,7 +32,7 @@ const PROVIDERS: Record<Provider, Meta> = {
     ],
   },
 };
-const ORDER: Provider[] = ["instantly", "heyreach", "apollo", "calendly"];
+const ORDER: Provider[] = ["instantly", "heyreach", "apollo", "hubspot", "calendly"];
 
 export function ConnectedAccounts() {
   const { can, toast } = useWorkspace();

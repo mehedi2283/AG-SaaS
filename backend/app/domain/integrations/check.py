@@ -13,12 +13,18 @@ from app.domain.integrations.secrets import provider_config
 from app.providers.apollo import ApolloClient
 from app.providers.heyreach import HeyReachClient
 from app.providers.http import ProviderError
+from app.providers.hubspot import HubSpotClient
 from app.providers.instantly import InstantlyClient
 from app.workers.context import tenant_job
 
 log = structlog.get_logger()
 
-_CLIENTS = {"instantly": InstantlyClient, "heyreach": HeyReachClient, "apollo": ApolloClient}
+_CLIENTS = {
+    "instantly": InstantlyClient,
+    "heyreach": HeyReachClient,
+    "apollo": ApolloClient,
+    "hubspot": HubSpotClient,
+}
 
 
 @tenant_job

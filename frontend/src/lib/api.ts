@@ -69,7 +69,7 @@ export type Me = {
   is_platform_admin: boolean;
 };
 
-export type Provider = "instantly" | "heyreach" | "apollo" | "calendly";
+export type Provider = "instantly" | "heyreach" | "apollo" | "calendly" | "hubspot";
 
 export type Integration = {
   provider: Provider;

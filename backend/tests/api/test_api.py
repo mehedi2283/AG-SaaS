@@ -241,3 +241,12 @@ def test_api_docs_hidden_in_production(settings: Settings) -> None:
     prod = settings.model_copy(update={"environment": "production"})
     app = create_app(prod)
     assert (app.openapi_url, app.docs_url, app.redoc_url) == (None, None, None)
+
+
+async def test_admin_connects_hubspot_and_its_token_is_checked(api: Harness, seed: Seed) -> None:
+    headers = auth(seed.a.users["admin"], seed.a.id, "admin")
+    r = await api.client.put("/v1/integrations/hubspot", json={"api_key": "pat-na1-secret-token-1a2b"}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["provider"] == "hubspot" and r.json()["key_last4"] == "1a2b"
+    assert "secret-token" not in r.text
+    assert any(j["function"] == "check_integration" and "hubspot" in j["args"] for j in api.queue.jobs)

@@ -31,6 +31,7 @@ LIMITS: dict[str, Limit] = {
     "instantly": Limit(per_minute=90, burst=10, concurrent=2),
     "heyreach": Limit(per_minute=60, burst=5, concurrent=2),
     "apollo": Limit(per_minute=50, burst=5, concurrent=2),
+    "hubspot": Limit(per_minute=300, burst=10, concurrent=4),  # private apps allow 100 per 10 s
     "calendly": Limit(per_minute=60, burst=5, concurrent=2),
     "sendgrid": Limit(per_minute=60, burst=10, concurrent=2),
 }

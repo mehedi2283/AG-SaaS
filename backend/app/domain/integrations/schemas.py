@@ -5,11 +5,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr
 
-Provider = Literal["instantly", "heyreach", "apollo", "calendly"]
+Provider = Literal["instantly", "heyreach", "apollo", "calendly", "hubspot"]
 
 
 class ApiKeyConfig(BaseModel):
-    """Instantly, HeyReach and Apollo: one API key."""
+    """Instantly, HeyReach, Apollo and HubSpot (private app token): one API key."""
 
     model_config = ConfigDict(extra="forbid")
     api_key: SecretStr = Field(min_length=8, max_length=500)
