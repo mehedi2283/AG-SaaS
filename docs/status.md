@@ -28,6 +28,8 @@ approve pushing to `main`).
 | Calendly bookings (utm_campaign) | Done | Tests |
 | Weekly reports (Saturdays) | Done | Tests; needs a SendGrid key to email |
 | Production deployment (compose, Nginx, Certbot, runbook) | Written | Compose validated; frontend image builds and serves; **not yet run on a server** |
+| HubSpot connection + client links (`/brief/<token>`, Settings → Client links; HubSpot companies + contact lists) | Done (2026-12-02) | Tests with recorded HubSpot responses; **not yet tried with a real HubSpot token**. Gmail "Personal" senders not built yet (empty list) |
+| Sign-up | Hidden on the sign-in page (2026-12-02); GoTrue `DISABLE_SIGNUP` must also be set on the VPS to block the API | |
 | Screens | Built | Each page compiles on the dev server; **not yet clicked through in a browser** |
 
 ## Before going live
