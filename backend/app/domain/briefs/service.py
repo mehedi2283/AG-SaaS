@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import secrets
 import time
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -29,6 +30,7 @@ from app.domain.integrations.secrets import provider_config
 from app.domain.webhooks.endpoints import token_hash
 from app.providers.http import ProviderError
 from app.providers.hubspot import HubSpotClient
+from app.providers.instantly import InstantlyClient
 from app.workers.context import JobFailed
 
 log = structlog.get_logger()
@@ -108,24 +110,37 @@ async def options(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, t
     cached = _options_cache.get(tenant_id)
     if cached and time.monotonic() - cached[0] < _OPTIONS_TTL:
         return cached[1]
-    try:
-        async with as_worker(pool, tenant_id) as conn:
-            config = await provider_config(conn, crypto, tenant_id, "hubspot")
-    except JobFailed:
-        return BriefOptions(
-            workspace=workspace, hubspot_connected=False, companies=[], lead_lists=[], gmail_accounts=[]
-        )
-    client = HubSpotClient(http, config["api_key"])
-    try:
-        companies, lists = await client.companies(), await client.contact_lists()
-    except ProviderError as exc:
-        log.error("brief.hubspot_failed", status=exc.status, retryable=exc.retryable, error_code="hubspot_failed")
-        raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
+    configs: dict[str, dict[str, Any]] = {}
+    async with as_worker(pool, tenant_id) as conn:
+        for provider in ("hubspot", "instantly"):
+            try:
+                configs[provider] = await provider_config(conn, crypto, tenant_id, provider)
+            except JobFailed:
+                pass  # not connected: the page says so (HubSpot) or falls back to typing (Instantly)
+    companies: list[dict[str, str]] = []
+    lists: list[dict[str, str]] = []
+    if "hubspot" in configs:
+        client = HubSpotClient(http, configs["hubspot"]["api_key"])
+        try:
+            companies, lists = await client.companies(), await client.contact_lists()
+        except ProviderError as exc:
+            log.error("brief.hubspot_failed", status=exc.status, retryable=exc.retryable, error_code="hubspot_failed")
+            raise ServiceUnavailable(
+                "HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable"
+            ) from exc
+    mailboxes: list[str] = []
+    if "instantly" in configs:
+        try:
+            mailboxes = await InstantlyClient(http, configs["instantly"]["api_key"]).sending_accounts()
+        except ProviderError as exc:
+            # The client can still type the mailbox, so this doesn't block the page.
+            log.warning("brief.instantly_failed", status=exc.status, error_code="instantly_accounts_failed")
     result = BriefOptions(
         workspace=workspace,
-        hubspot_connected=True,
+        hubspot_connected="hubspot" in configs,
         companies=[Choice(**c) for c in companies],
         lead_lists=[Choice(**x) for x in lists],
+        instantly_accounts=mailboxes,
         gmail_accounts=[],
     )
     _options_cache[tenant_id] = (time.monotonic(), result)

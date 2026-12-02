@@ -10,6 +10,7 @@ type Options = {
   hubspot_connected: boolean;
   companies: Choice[];
   lead_lists: Choice[];
+  instantly_accounts: string[];
   gmail_accounts: string[];
 };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -157,7 +158,23 @@ export default function CampaignBriefPage() {
           </div>
         </fieldset>
 
-        {sender === "instantly" ? (
+        {sender === "instantly" && options.instantly_accounts.length > 0 ? (
+          <div className="field">
+            <label htmlFor="b-instantly">Instantly email account</label>
+            <select
+              id="b-instantly"
+              className="input select"
+              value={instantlyAccount}
+              onChange={(e) => setInstantlyAccount(e.target.value)}
+            >
+              <option value="">Choose a mailbox</option>
+              {options.instantly_accounts.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+            <span className="hint">Active sending mailboxes in Instantly.</span>
+          </div>
+        ) : sender === "instantly" ? (
           <div className="field">
             <label htmlFor="b-instantly">Instantly email account</label>
             <input

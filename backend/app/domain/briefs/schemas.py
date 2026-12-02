@@ -39,6 +39,7 @@ class BriefOptions(BaseModel):
     hubspot_connected: bool
     companies: list[Choice]
     lead_lists: list[Choice]
+    instantly_accounts: list[str]  # active sending mailboxes; empty when Instantly isn't connected
     gmail_accounts: list[str]  # none until Gmail sign-in exists
 
 
