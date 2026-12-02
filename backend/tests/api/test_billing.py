@@ -41,6 +41,7 @@ class FakeStripe:
     items: list[SubscriptionItem] = field(default_factory=list)
     changes: list[tuple[list[dict[str, Any]], bool]] = field(default_factory=list)
     trial_ends: list[tuple[str, Any]] = field(default_factory=list)
+    subscriptions: dict[str, dict[str, Any]] = field(default_factory=dict)  # customer id -> newest subscription
     _verify: StripeBilling = field(default_factory=lambda: StripeBilling("sk_test_unused", WEBHOOK_SECRET))
 
     async def create_customer(self, tenant_id: UUID, name: str) -> str:
@@ -63,6 +64,9 @@ class FakeStripe:
 
     async def subscription_items(self, subscription_id: str) -> list[SubscriptionItem]:
         return list(self.items)
+
+    async def latest_subscription(self, customer_id: str) -> dict[str, Any] | None:
+        return self.subscriptions.get(customer_id)
 
     async def change_items(self, subscription_id: str, items: list[dict[str, Any]], *, end_trial: bool) -> None:
         self.changes.append((items, end_trial))
@@ -428,3 +432,39 @@ async def test_free_access_also_moves_a_stripe_trial(
         assert bapi.stripe.trial_ends[-1][1].isoformat().startswith("2027-06-30")
     finally:
         superuser.execute("delete from public.platform_admins where user_id = %s", [seed.outsider])
+
+
+# ---------------------------------------------------------------------------
+# Back from Checkout without the webhook: Gazi asks Stripe directly.
+
+
+async def test_sync_records_the_subscription_when_the_webhook_never_came(
+    bapi: BillingHarness, seed: Seed, superuser: psycopg.Connection
+) -> None:
+    tenant_id, headers = await new_workspace(bapi, seed)
+    assert (await bapi.client.post("/v1/billing/sync", headers=headers)).json()["access"] == "none"  # no customer yet
+    await bapi.client.post("/v1/billing/checkout", headers=headers)
+    customer = await customer_of(superuser, tenant_id)
+    created = int(time.time()) - 60
+    obj = sub_event(customer, "trialing", created=created)["data"]["object"] | {"created": created}
+    bapi.stripe.subscriptions[customer] = obj
+
+    body = (await bapi.client.post("/v1/billing/sync", headers=headers)).json()
+    assert body["status"] == "trialing" and body["access"] != "none" and body["trial_available"] is False
+
+    # A webhook that arrives afterwards still applies (sync is dated by the subscription's creation).
+    event, sig = signed(sub_event(customer, "active", created=int(time.time())))
+    assert (await bapi.client.post("/webhooks/stripe", content=event, headers=sig)).json()["outcome"] == "processed"
+    assert (await bapi.client.get("/v1/billing", headers=headers)).json()["status"] == "active"
+
+
+async def test_checkout_refuses_a_second_subscription_stripe_already_has(
+    bapi: BillingHarness, seed: Seed, superuser: psycopg.Connection
+) -> None:
+    tenant_id, headers = await new_workspace(bapi, seed)
+    await bapi.client.post("/v1/billing/checkout", headers=headers)
+    customer = await customer_of(superuser, tenant_id)
+    bapi.stripe.subscriptions[customer] = sub_event(customer, "trialing", created=1)["data"]["object"] | {"created": 1}
+    r = await bapi.client.post("/v1/billing/checkout", headers=headers)
+    assert r.status_code == 409 and r.json()["error_code"] == "already_subscribed"
+    assert len(bapi.stripe.checkouts) == 1

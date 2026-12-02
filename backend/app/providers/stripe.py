@@ -59,6 +59,8 @@ class BillingProvider(Protocol):
 
     async def subscription_items(self, subscription_id: str) -> list[SubscriptionItem]: ...
 
+    async def latest_subscription(self, customer_id: str) -> dict[str, Any] | None: ...
+
     async def change_items(self, subscription_id: str, items: list[dict[str, Any]], *, end_trial: bool) -> None: ...
 
     async def set_trial_end(self, subscription_id: str, trial_end: datetime) -> None: ...
@@ -163,6 +165,16 @@ class StripeBilling:
         except stripe.StripeError as exc:
             raise _fail("subscriptions.retrieve", exc) from exc
         return [SubscriptionItem(i.id, i.price.id, i.quantity or 1) for i in sub["items"].data]
+
+    async def latest_subscription(self, customer_id: str) -> dict[str, Any] | None:
+        """The customer's newest subscription in any status, as plain data (the webhook's object shape)."""
+        try:
+            page = await self._client.v1.subscriptions.list_async(
+                {"customer": customer_id, "status": "all", "limit": 1}
+            )
+        except stripe.StripeError as exc:
+            raise _fail("subscriptions.list", exc) from exc
+        return page.data[0].to_dict() if page.data else None
 
     async def change_items(self, subscription_id: str, items: list[dict[str, Any]], *, end_trial: bool) -> None:
         """Add, re-count or delete subscription items, prorated. The webhook then records the new state."""

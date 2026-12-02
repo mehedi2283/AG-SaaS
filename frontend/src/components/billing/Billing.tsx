@@ -59,7 +59,15 @@ export function ChoosePlan() {
     let cancelled = false;
     setConfirming(true);
     void (async () => {
+      let syncError: string | null = null;
       for (let i = 0; i < 15 && !cancelled; i++) {
+        // Ask Stripe directly too, in case its webhook is late or never arrives.
+        try {
+          await api("/v1/billing/sync", { method: "POST" });
+          syncError = null;
+        } catch (e) {
+          syncError = errorMessage(e);
+        }
         const next = await refreshBilling();
         if (next && next.access !== "none") {
           clearReturnParam();
@@ -69,7 +77,7 @@ export function ChoosePlan() {
       }
       if (!cancelled) {
         setConfirming(false);
-        setError("Stripe hasn't confirmed the subscription yet. Refresh this page in a minute.");
+        setError(syncError ?? "Stripe hasn't confirmed the subscription yet. Refresh this page in a minute.");
       }
     })();
     return () => {
