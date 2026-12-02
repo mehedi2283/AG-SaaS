@@ -17,7 +17,10 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 // No sign-in here: the secret link itself is the access. The API resolves it to the workspace.
 async function call(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(`/api/public/brief/${path}`, { ...init, headers: { "content-type": "application/json" } });
+  return fetch(`/api/public/brief/${path}`, {
+    ...init,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 async function problem(r: Response): Promise<string> {
@@ -32,6 +35,11 @@ export default function CampaignBriefPage() {
   const [busy, setBusy] = useState(false);
   const [sender, setSender] = useState<Sender>("instantly");
   const [instantlyAccount, setInstantlyAccount] = useState("");
+  const [mailboxes, setMailboxes] = useState<
+    { email: string; active: boolean }[]
+  >([]);
+  const [checking, setChecking] = useState(false);
+  const [mailboxError, setMailboxError] = useState<string | null>(null);
   const [gmail, setGmail] = useState("");
   const [cc, setCc] = useState("");
   const [supplier, setSupplier] = useState("");
@@ -45,22 +53,70 @@ export default function CampaignBriefPage() {
   useEffect(() => {
     call(encodeURIComponent(token))
       .then(async (r) => {
-        if (r.status === 404) return setLoadError("This link doesn't work any more. Ask for a new one.");
+        if (r.status === 404)
+          return setLoadError(
+            "This link doesn't work any more. Ask for a new one.",
+          );
         if (!r.ok) return setLoadError(await problem(r));
         setOptions((await r.json()) as Options);
       })
-      .catch(() => setLoadError("Gazi didn't respond. Check your connection and reload the page."));
+      .catch(() =>
+        setLoadError(
+          "Gazi didn't respond. Check your connection and reload the page.",
+        ),
+      );
   }, [token]);
 
   const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
 
+  // Checks the typed address against the workspace's Instantly accounts, then adds it.
+  async function addMailbox() {
+    const email = instantlyAccount.trim().toLowerCase();
+    if (!email) return;
+    if (!EMAIL.test(email))
+      return setMailboxError("That isn't a valid email address.");
+    if (mailboxes.some((m) => m.email === email))
+      return setInstantlyAccount("");
+    setChecking(true);
+    setMailboxError(null);
+    try {
+      const r = await call(`${encodeURIComponent(token)}/instantly-account`, {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+      if (!r.ok) return setMailboxError(await problem(r));
+      const found = (await r.json()) as { email: string; active: boolean };
+      setMailboxes((m) => [...m, found]);
+      setInstantlyAccount("");
+    } catch {
+      setMailboxError(
+        "Gazi didn't respond. Check your connection and try again.",
+      );
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const from = sender === "instantly" ? instantlyAccount.trim() : gmail;
-    if (!EMAIL.test(from)) return setError("Choose the email address the campaign sends from.");
-    if (cc.trim() && !EMAIL.test(cc.trim())) return setError("The Cc address isn't a valid email.");
-    if (!supplier || !buyer || !leadList) return setError("Choose a supplier, a buyer and a lead list.");
-    if (!prompt.trim()) return setError("Write a prompt so Gazi knows what to say.");
+    const from =
+      sender === "instantly"
+        ? mailboxes.map((m) => m.email)
+        : gmail
+          ? [gmail]
+          : [];
+    if (from.length === 0)
+      return setError(
+        sender === "instantly"
+          ? "Add at least one Instantly email account (type it and press Enter)."
+          : "Choose the email address the campaign sends from.",
+      );
+    if (cc.trim() && !EMAIL.test(cc.trim()))
+      return setError("The Cc address isn't a valid email.");
+    if (!supplier || !buyer || !leadList)
+      return setError("Choose a supplier, a buyer and a lead list.");
+    if (!prompt.trim())
+      return setError("Write a prompt so Gazi knows what to say.");
     if (!options) return;
     setError(null);
     setBusy(true);
@@ -69,7 +125,7 @@ export default function CampaignBriefPage() {
         method: "POST",
         body: JSON.stringify({
           sender,
-          sender_email: from,
+          sender_emails: from,
           cc: cc.trim() || null,
           supplier: pick(options.companies, supplier),
           buyer: pick(options.companies, buyer),
@@ -91,13 +147,21 @@ export default function CampaignBriefPage() {
     return (
       <main className="center">
         <div className="welcome">
-          <div className="wordmark" style={{ padding: 0 }}>Gazi</div>
+          <div className="wordmark" style={{ padding: 0 }}>
+            Gazi
+          </div>
           {loadError ? (
-            <p className="notice notice-error" role="alert" style={{ marginTop: 40 }}>
+            <p
+              className="notice notice-error"
+              role="alert"
+              style={{ marginTop: 40 }}
+            >
               {loadError}
             </p>
           ) : (
-            <p className="muted" style={{ marginTop: 40 }}>Loading…</p>
+            <p className="muted" style={{ marginTop: 40 }}>
+              Loading…
+            </p>
           )}
         </div>
       </main>
@@ -108,10 +172,21 @@ export default function CampaignBriefPage() {
     return (
       <main className="center">
         <div className="welcome">
-          <div className="wordmark" style={{ padding: 0 }}>Gazi</div>
-          <h1 className="title" style={{ marginTop: 40 }}>Campaign setup saved</h1>
-          <p className="lede">Thanks. We&apos;ll write the emails from this and send them for your approval first.</p>
-          <button className="btn" style={{ marginTop: 24 }} onClick={() => setSaved(false)}>
+          <div className="wordmark" style={{ padding: 0 }}>
+            Gazi
+          </div>
+          <h1 className="title" style={{ marginTop: 40 }}>
+            Campaign setup saved
+          </h1>
+          <p className="lede">
+            Thanks. We&apos;ll write the emails from this and send them for your
+            approval first.
+          </p>
+          <button
+            className="btn"
+            style={{ marginTop: 24 }}
+            onClick={() => setSaved(false)}
+          >
             Edit the setup
           </button>
         </div>
@@ -121,19 +196,23 @@ export default function CampaignBriefPage() {
 
   return (
     <main className="page" style={{ maxWidth: 640, margin: "0 auto" }}>
-      <div className="wordmark" style={{ padding: 0 }}>Gazi</div>
+      <div className="wordmark" style={{ padding: 0 }}>
+        Gazi
+      </div>
       <header className="page-head" style={{ marginTop: 40, marginBottom: 8 }}>
         <div>
           <h1 className="title">Set up your campaign</h1>
           <p className="lede">
-            For {options.workspace}: who sends the emails, who they go to, and how Gazi should write them.
+            For {options.workspace}: who sends the emails, who they go to, and
+            how Gazi should write them.
           </p>
         </div>
       </header>
       {!options.hubspot_connected && (
         <p className="notice notice-plain">
-          Suppliers, buyers and lead lists come from HubSpot, which isn&apos;t connected yet. Ask the person who sent
-          you this link to connect it, then reload.
+          Suppliers, buyers and lead lists come from HubSpot, which isn&apos;t
+          connected yet. Ask the person who sent you this link to connect it,
+          then reload.
         </p>
       )}
 
@@ -142,57 +221,129 @@ export default function CampaignBriefPage() {
           <legend>Email sender</legend>
           <div className="choice-row">
             <label className="choice">
-              <input type="radio" name="sender" checked={sender === "instantly"} onChange={() => setSender("instantly")} />
+              <input
+                type="radio"
+                name="sender"
+                checked={sender === "instantly"}
+                onChange={() => setSender("instantly")}
+              />
               <span>
                 <span className="row-name">Instantly</span>
-                <span className="row-desc">A mailbox connected in Instantly</span>
+                <span className="row-desc">
+                  A mailbox connected in Instantly
+                </span>
               </span>
             </label>
             <label className="choice">
-              <input type="radio" name="sender" checked={sender === "personal"} onChange={() => setSender("personal")} />
+              <input
+                type="radio"
+                name="sender"
+                checked={sender === "personal"}
+                onChange={() => setSender("personal")}
+              />
               <span>
                 <span className="row-name">Personal</span>
-                <span className="row-desc">One of your connected Gmail accounts</span>
+                <span className="row-desc">
+                  One of your connected Gmail accounts
+                </span>
               </span>
             </label>
           </div>
         </fieldset>
 
-        {sender === "instantly" && options.instantly_accounts.length > 0 ? (
+        {sender === "instantly" ? (
           <div className="field">
-            <label htmlFor="b-instantly">Instantly email account</label>
-            <select
-              id="b-instantly"
-              className="input select"
-              value={instantlyAccount}
-              onChange={(e) => setInstantlyAccount(e.target.value)}
-            >
-              <option value="">Choose a mailbox</option>
+            <label htmlFor="b-instantly">Instantly email accounts</label>
+            {mailboxes.length > 0 && (
+              <ul className="chips" aria-label="Added email accounts">
+                {mailboxes.map((m) => (
+                  <li key={m.email} className="chip">
+                    {m.email}
+                    {!m.active && (
+                      <span className="muted"> (not active in Instantly)</span>
+                    )}
+                    <button
+                      type="button"
+                      className="link-button"
+                      aria-label={`Remove ${m.email}`}
+                      onClick={() =>
+                        setMailboxes((list) =>
+                          list.filter((x) => x.email !== m.email),
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                id="b-instantly"
+                className="input"
+                type="email"
+                list="b-instantly-list"
+                autoComplete="off"
+                placeholder="name@yourcompany.com"
+                value={instantlyAccount}
+                onChange={(e) => {
+                  setInstantlyAccount(e.target.value);
+                  setMailboxError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault(); // Enter adds the address instead of submitting the form
+                    void addMailbox();
+                  }
+                }}
+                aria-invalid={mailboxError ? true : undefined}
+                aria-describedby="b-instantly-hint"
+              />
+              <button
+                className="btn"
+                type="button"
+                disabled={checking || !instantlyAccount.trim()}
+                onClick={() => void addMailbox()}
+              >
+                {checking ? "Checking…" : "Add"}
+              </button>
+            </div>
+            <datalist id="b-instantly-list">
               {options.instantly_accounts.map((a) => (
-                <option key={a}>{a}</option>
+                <option key={a} value={a} />
               ))}
-            </select>
-            <span className="hint">Active sending mailboxes in Instantly.</span>
-          </div>
-        ) : sender === "instantly" ? (
-          <div className="field">
-            <label htmlFor="b-instantly">Instantly email account</label>
-            <input
-              id="b-instantly"
-              className="input"
-              type="email"
-              autoComplete="email"
-              placeholder="name@yourcompany.com"
-              value={instantlyAccount}
-              onChange={(e) => setInstantlyAccount(e.target.value)}
-            />
-            <span className="hint">The sending mailbox exactly as it appears in Instantly.</span>
+            </datalist>
+            {mailboxError ? (
+              <span
+                id="b-instantly-hint"
+                className="hint"
+                role="alert"
+                style={{ color: "var(--danger)" }}
+              >
+                {mailboxError}
+              </span>
+            ) : (
+              <span id="b-instantly-hint" className="hint">
+                Type a sending mailbox and press Enter. Gazi checks it exists in
+                Instantly. Add as many as you like.
+              </span>
+            )}
           </div>
         ) : (
           <div className="field">
             <label htmlFor="b-gmail">Gmail account</label>
-            <select id="b-gmail" className="input select" value={gmail} onChange={(e) => setGmail(e.target.value)}>
-              <option value="">{options.gmail_accounts.length ? "Choose an account" : "No Gmail accounts connected yet"}</option>
+            <select
+              id="b-gmail"
+              className="input select"
+              value={gmail}
+              onChange={(e) => setGmail(e.target.value)}
+            >
+              <option value="">
+                {options.gmail_accounts.length
+                  ? "Choose an account"
+                  : "No Gmail accounts connected yet"}
+              </option>
               {options.gmail_accounts.map((a) => (
                 <option key={a}>{a}</option>
               ))}
@@ -210,13 +361,33 @@ export default function CampaignBriefPage() {
             value={cc}
             onChange={(e) => setCc(e.target.value)}
           />
-          <span className="hint">Optional. Copied on every email in the campaign.</span>
+          <span className="hint">
+            Optional. Copied on every email in the campaign.
+          </span>
         </div>
 
         <div className="field-row">
-          <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.companies} />
-          <Pick id="b-buyer" label="Buyer" value={buyer} onChange={setBuyer} options={options.companies} />
-          <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
+          <Pick
+            id="b-supplier"
+            label="Supplier"
+            value={supplier}
+            onChange={setSupplier}
+            options={options.companies}
+          />
+          <Pick
+            id="b-buyer"
+            label="Buyer"
+            value={buyer}
+            onChange={setBuyer}
+            options={options.companies}
+          />
+          <Pick
+            id="b-leads"
+            label="Lead list"
+            value={leadList}
+            onChange={setLeadList}
+            options={options.lead_lists}
+          />
         </div>
 
         <div className="field">
@@ -228,7 +399,10 @@ export default function CampaignBriefPage() {
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
           />
-          <span className="hint">How Gazi should write: the angle, the tone, what to mention and what to avoid.</span>
+          <span className="hint">
+            How Gazi should write: the angle, the tone, what to mention and what
+            to avoid.
+          </span>
         </div>
 
         <div className="field">
@@ -240,7 +414,9 @@ export default function CampaignBriefPage() {
             value={example}
             onChange={(e) => setExample(e.target.value)}
           />
-          <span className="hint">Optional. An email you like, so Gazi can match its style.</span>
+          <span className="hint">
+            Optional. An email you like, so Gazi can match its style.
+          </span>
         </div>
 
         {error && (
@@ -258,7 +434,13 @@ export default function CampaignBriefPage() {
   );
 }
 
-function Pick(props: { id: string; label: string; value: string; onChange: (v: string) => void; options: Choice[] }) {
+function Pick(props: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: Choice[];
+}) {
   return (
     <div className="field">
       <label htmlFor={props.id}>{props.label}</label>

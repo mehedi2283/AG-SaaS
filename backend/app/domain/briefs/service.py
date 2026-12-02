@@ -25,6 +25,8 @@ from app.domain.briefs.schemas import (
     BriefOptions,
     BriefSubmissionOut,
     Choice,
+    InstantlyAccountIn,
+    InstantlyAccountOut,
 )
 from app.domain.integrations.secrets import provider_config
 from app.domain.webhooks.endpoints import token_hash
@@ -40,6 +42,7 @@ _LINK_COLUMNS = """l.id, l.name, l.token_prefix, l.revoked_at, l.created_at,
 _SUBMISSIONS_PER_HOUR = 20  # per link; a real client sends a handful
 _OPTIONS_TTL = 60.0  # seconds; keeps a busy page from hammering HubSpot
 _options_cache: dict[UUID, tuple[float, BriefOptions]] = {}
+_accounts_cache: dict[UUID, tuple[float, dict[str, int]]] = {}
 
 
 # ---- workspace side (signed in, admin) ----
@@ -131,7 +134,8 @@ async def options(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, t
     mailboxes: list[str] = []
     if "instantly" in configs:
         try:
-            mailboxes = await InstantlyClient(http, configs["instantly"]["api_key"]).sending_accounts()
+            accounts = await _accounts(http, tenant_id, configs["instantly"]["api_key"])
+            mailboxes = sorted(e for e, st in accounts.items() if st == 1)
         except ProviderError as exc:
             # The client can still type the mailbox, so this doesn't block the page.
             log.warning("brief.instantly_failed", status=exc.status, error_code="instantly_accounts_failed")
@@ -147,8 +151,58 @@ async def options(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, t
     return result
 
 
-async def submit(pool: asyncpg.Pool, token: str, body: BriefIn) -> None:
+async def _accounts(http: httpx.AsyncClient, tenant_id: UUID, api_key: str) -> dict[str, int]:
+    cached = _accounts_cache.get(tenant_id)
+    if cached and time.monotonic() - cached[0] < _OPTIONS_TTL:
+        return cached[1]
+    accounts = await InstantlyClient(http, api_key).accounts()
+    _accounts_cache[tenant_id] = (time.monotonic(), accounts)
+    return accounts
+
+
+async def _instantly_accounts(
+    pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, tenant_id: UUID
+) -> dict[str, int]:
+    try:
+        async with as_worker(pool, tenant_id) as conn:
+            config = await provider_config(conn, crypto, tenant_id, "instantly")
+    except JobFailed as exc:
+        raise Unprocessable("Instantly isn't connected to this workspace yet.", code="instantly_not_connected") from exc
+    try:
+        return await _accounts(http, tenant_id, config["api_key"])
+    except ProviderError as exc:
+        log.warning("brief.instantly_failed", status=exc.status, error_code="instantly_accounts_failed")
+        if exc.status in (401, 403):
+            raise Unprocessable(
+                "The Instantly key can't read email accounts. It needs the accounts:read scope.",
+                code="instantly_key_scope",
+            ) from exc
+        raise ServiceUnavailable(
+            "Instantly didn't answer. Try again in a minute.", code="instantly_unavailable"
+        ) from exc
+
+
+def _match(accounts: dict[str, int], email: str) -> str:
+    email = email.strip().lower()
+    if email not in accounts:
+        raise Unprocessable(f"{email} isn't an email account in Instantly.", code="instantly_account_not_found")
+    return email
+
+
+async def check_instantly_account(
+    pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, token: str, body: InstantlyAccountIn
+) -> InstantlyAccountOut:
+    _, tenant_id, _ = await _resolve(pool, token)
+    accounts = await _instantly_accounts(pool, crypto, http, tenant_id)
+    email = _match(accounts, body.email)
+    return InstantlyAccountOut(email=email, active=accounts[email] == 1)
+
+
+async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, token: str, body: BriefIn) -> None:
     link_id, tenant_id, _ = await _resolve(pool, token)
+    if body.sender == "instantly":  # re-check: the page's check can be skipped by posting directly
+        accounts = await _instantly_accounts(pool, crypto, http, tenant_id)
+        body.sender_emails = list(dict.fromkeys(_match(accounts, e) for e in body.sender_emails))
     async with as_worker(pool, tenant_id) as conn:
         recent = await conn.fetchval(
             "select count(*) from public.brief_submissions"

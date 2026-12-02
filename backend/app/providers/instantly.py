@@ -110,12 +110,21 @@ class InstantlyClient:
         )
         return str(data.get("id", "")) if isinstance(data, dict) else ""
 
-    async def sending_accounts(self, limit: int = 100) -> list[str]:
-        """Mailboxes that can send now (status 1 = active; paused and error states are left out)."""
-        # shortcut: first page only (limit 100), enough for one workspace; follow next_starting_after if that grows.
-        data = await self._call("GET", "/accounts", params={"limit": limit, "status": 1})
-        items = data.get("items", []) if isinstance(data, dict) else []
-        return sorted({str(a["email"]).lower() for a in items if a.get("email") and a.get("status", 1) == 1})
+    async def accounts(self, max_pages: int = 10) -> dict[str, int]:
+        """Every email account in the Instantly workspace, email (lowercase) -> status (1 = active)."""
+        # shortcut: stops after max_pages x 100 accounts; raise max_pages if a workspace ever has more.
+        found: dict[str, int] = {}
+        params: dict[str, Any] = {"limit": 100}
+        for _ in range(max_pages):
+            data = await self._call("GET", "/accounts", params=params)
+            for a in data.get("items", []) if isinstance(data, dict) else []:
+                if a.get("email"):
+                    found[str(a["email"]).lower()] = int(a.get("status", 0))
+            cursor = data.get("next_starting_after") if isinstance(data, dict) else None
+            if not cursor:
+                break
+            params = {"limit": 100, "starting_after": cursor}
+        return found
 
     async def check_key(self) -> None:
         await self._call("GET", "/campaigns", params={"limit": 1})
