@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,13 +46,23 @@ class BriefOptions(BaseModel):
 class BriefIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sender: Literal["instantly", "personal"]
-    sender_email: str = Field(pattern=_EMAIL, max_length=320)
+    sender_emails: list[Annotated[str, Field(pattern=_EMAIL, max_length=320)]] = Field(min_length=1, max_length=20)
     cc: str | None = Field(default=None, pattern=_EMAIL, max_length=320)
     supplier: Choice
     buyer: Choice
     lead_list: Choice
     prompt: str = Field(min_length=1, max_length=5000)
     example: str | None = Field(default=None, max_length=10000)
+
+
+class InstantlyAccountIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(pattern=_EMAIL, max_length=320)
+
+
+class InstantlyAccountOut(BaseModel):
+    email: str
+    active: bool
 
 
 class BriefSubmissionOut(BaseModel):

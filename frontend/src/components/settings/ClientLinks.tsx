@@ -161,7 +161,8 @@ export function ClientLinks() {
 function Answer({ submission }: { submission: Submission }) {
   const p = submission.payload as {
     sender: string;
-    sender_email: string;
+    sender_email?: string; // answers saved before multiple senders
+    sender_emails?: string[];
     cc?: string | null;
     supplier: { name: string };
     buyer: { name: string };
@@ -175,7 +176,7 @@ function Answer({ submission }: { submission: Submission }) {
       <dd>{new Date(submission.created_at).toLocaleString()}</dd>
       <dt>Sender</dt>
       <dd>
-        {p.sender_email} ({p.sender === "instantly" ? "Instantly" : "Personal Gmail"})
+        {(p.sender_emails ?? [p.sender_email]).join(", ")} ({p.sender === "instantly" ? "Instantly" : "Personal Gmail"})
       </dd>
       {p.cc && (
         <>
