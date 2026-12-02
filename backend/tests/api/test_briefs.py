@@ -43,6 +43,18 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
                 ]
             },
         )
+    if request.url.path == "/api/v2/accounts":
+        assert request.url.params["status"] == "1"
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {"email": "Zara@send.example", "status": 1},
+                    {"email": "abbas@send.example", "status": 1},
+                    {"email": "broken@send.example", "status": -1},
+                ]
+            },
+        )
     return httpx.Response(404)
 
 
@@ -61,12 +73,15 @@ async def bapi(settings: Settings, crypto: Crypto, dsn: str) -> AsyncIterator[Ha
     await pool.close()
 
 
-async def _workspace(h: Harness, seed: Seed, *, hubspot: bool) -> dict[str, str]:
+async def _workspace(h: Harness, seed: Seed, *, hubspot: bool, instantly: bool = False) -> dict[str, str]:
     r = await h.client.post("/v1/tenants", json={"name": "Husaina", "slug": unique_slug()}, headers=auth(seed.outsider))
     assert r.status_code == 201, r.text
     headers = auth(seed.outsider, r.json()["tenant_id"], "owner")
     if hubspot:
         r = await h.client.put("/v1/integrations/hubspot", json={"api_key": "pat-na1-secret-0000"}, headers=headers)
+        assert r.status_code == 200, r.text
+    if instantly:
+        r = await h.client.put("/v1/integrations/instantly", json={"api_key": "inst-secret-0000"}, headers=headers)
         assert r.status_code == 200, r.text
     return headers
 
@@ -85,7 +100,7 @@ def _brief(**overrides: Any) -> dict[str, Any]:
 
 
 async def test_link_shows_the_workspaces_hubspot_data_and_stores_the_answer(bapi: Harness, seed: Seed) -> None:
-    headers = await _workspace(bapi, seed, hubspot=True)
+    headers = await _workspace(bapi, seed, hubspot=True, instantly=True)
     link = (await bapi.client.post("/v1/brief-links", json={"name": "Jindal"}, headers=headers)).json()
     token = link["url_path"].removeprefix("/brief/")
 
@@ -94,6 +109,7 @@ async def test_link_shows_the_workspaces_hubspot_data_and_stores_the_answer(bapi
     assert [c["name"] for c in opts["companies"]] == ["Foodco", "jindal Home"]  # sorted, any case
     assert opts["lead_lists"] == [{"id": "10", "name": "Spice importers"}]  # contact lists only
     assert HUBSPOT_CALLS[0].headers["authorization"] == "Bearer pat-na1-secret-0000"  # this workspace's key
+    assert opts["instantly_accounts"] == ["abbas@send.example", "zara@send.example"]  # active mailboxes only
 
     r = await bapi.client.post(f"/public/brief/{token}", json=_brief())
     assert r.status_code == 201, r.text
@@ -108,6 +124,7 @@ async def test_without_hubspot_the_page_says_so(bapi: Harness, seed: Seed) -> No
     link = (await bapi.client.post("/v1/brief-links", json={"name": "Client"}, headers=headers)).json()
     opts = (await bapi.client.get(link["url_path"].replace("/brief/", "/public/brief/"))).json()
     assert opts["hubspot_connected"] is False and opts["companies"] == [] and HUBSPOT_CALLS == []
+    assert opts["instantly_accounts"] == []
 
 
 async def test_unknown_or_turned_off_links_are_404(bapi: Harness, seed: Seed) -> None:

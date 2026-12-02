@@ -110,6 +110,13 @@ class InstantlyClient:
         )
         return str(data.get("id", "")) if isinstance(data, dict) else ""
 
+    async def sending_accounts(self, limit: int = 100) -> list[str]:
+        """Mailboxes that can send now (status 1 = active; paused and error states are left out)."""
+        # shortcut: first page only (limit 100), enough for one workspace; follow next_starting_after if that grows.
+        data = await self._call("GET", "/accounts", params={"limit": limit, "status": 1})
+        items = data.get("items", []) if isinstance(data, dict) else []
+        return sorted({str(a["email"]).lower() for a in items if a.get("email") and a.get("status", 1) == 1})
+
     async def check_key(self) -> None:
         await self._call("GET", "/campaigns", params={"limit": 1})
 
