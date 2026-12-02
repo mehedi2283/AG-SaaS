@@ -55,7 +55,13 @@ export function ChoosePlan() {
 
   // Back from Stripe: the webhook usually lands within seconds. Poll until it does.
   useEffect(() => {
-    if (returned !== "success") return;
+    if (returned !== "success") {
+      // Opened without the checkout marker: still check Stripe once, in case a webhook went missing.
+      void api("/v1/billing/sync", { method: "POST" })
+        .then(() => refreshBilling())
+        .catch(() => undefined); // best effort; the plan stays on screen either way
+      return;
+    }
     let cancelled = false;
     setConfirming(true);
     void (async () => {
