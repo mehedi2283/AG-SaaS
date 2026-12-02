@@ -18,6 +18,7 @@ _SCHEMAS: dict[str, type[BaseModel]] = {
     "instantly": ApiKeyConfig,
     "heyreach": ApiKeyConfig,
     "apollo": ApiKeyConfig,
+    "hubspot": ApiKeyConfig,  # private app token
     "calendly": CalendlyConfig,
 }
 _COLUMNS = "provider, key_last4, status, last_verified_at, last_error, updated_at"
