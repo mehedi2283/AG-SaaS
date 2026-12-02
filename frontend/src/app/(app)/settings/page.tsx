@@ -2,6 +2,7 @@
 
 import { AiSettings } from "@/components/settings/AiSettings";
 import { BillingSection } from "@/components/settings/BillingSection";
+import { ClientLinks } from "@/components/settings/ClientLinks";
 import { ConnectedAccounts } from "@/components/settings/ConnectedAccounts";
 import { Senders } from "@/components/settings/Senders";
 import { WebhookAddresses } from "@/components/settings/WebhookAddresses";
@@ -27,6 +28,7 @@ export default function SettingsPage() {
           <ConnectedAccounts />
           <Senders />
           <WebhookAddresses />
+          <ClientLinks />
         </>
       ) : (
         <p className="notice notice-plain">Only admins can see and change connected accounts.</p>

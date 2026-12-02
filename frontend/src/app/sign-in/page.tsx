@@ -9,7 +9,8 @@ type Mode = "sign-in" | "sign-up";
 
 export default function SignInPage() {
   const router = useRouter();
-  const [mode, setMode] = useState<Mode>("sign-in");
+  // shortcut: sign-up hidden for now (owner asked); bring back the mode toggle to reopen it.
+  const [mode] = useState<Mode>("sign-in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -127,19 +128,6 @@ export default function SignInPage() {
             </button>
           </p>
         )}
-        <p className="switch-mode">
-          {isSignIn ? "New to Gazi? " : "Already have an account? "}
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => {
-              setMode(isSignIn ? "sign-up" : "sign-in");
-              setError(null);
-            }}
-          >
-            {isSignIn ? "Create an account" : "Sign in"}
-          </button>
-        </p>
       </section>
 
       <aside className="auth-aside" aria-hidden="true">

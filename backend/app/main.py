@@ -12,9 +12,11 @@ from arq import create_pool as create_redis
 from arq.connections import RedisSettings
 from fastapi import FastAPI, Request, Response
 
+from app.api import public as public_api
 from app.api.v1 import (
     admin,
     billing,
+    briefs,
     campaigns,
     generation,
     integrations,
@@ -47,6 +49,7 @@ def create_app(
     auth_admin: AuthAdmin | None = None,
     crypto: Crypto | None = None,
     billing_provider: BillingProvider | None = None,
+    http: httpx.AsyncClient | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -85,6 +88,11 @@ def create_app(
             )
         else:
             app.state.billing = None
+        if http is None:
+            app.state.http = httpx.AsyncClient()  # provider calls made by the API itself (client links)
+            owned.append(app.state.http.aclose)
+        else:
+            app.state.http = http
         yield
         for close in reversed(owned):
             await close()
@@ -138,7 +146,9 @@ def create_app(
         generation.router,
         replies.router,
         reports.router,
+        briefs.router,
     ):
         app.include_router(router, prefix="/v1")
     app.include_router(webhooks_router)
+    app.include_router(public_api.router)
     return app

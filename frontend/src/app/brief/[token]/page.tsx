@@ -1,17 +1,34 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-
-// shortcut: demo options until suppliers, buyers, lead lists and connected Gmail accounts come from the API.
-const GMAIL_ACCOUNTS = ["abbas@husainaglobal.com", "sales@husainaglobal.com"];
-const SUPPLIERS = ["Jindal Home", "Foodco"];
-const BUYERS = ["House of Spice"];
-const LEAD_LISTS = ["Spice importers"];
+import { useEffect, useState, type FormEvent } from "react";
+import { useParams } from "next/navigation";
 
 type Sender = "instantly" | "personal";
+type Choice = { id: string; name: string };
+type Options = {
+  workspace: string;
+  hubspot_connected: boolean;
+  companies: Choice[];
+  lead_lists: Choice[];
+  gmail_accounts: string[];
+};
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
+// No sign-in here: the secret link itself is the access. The API resolves it to the workspace.
+async function call(path: string, init?: RequestInit): Promise<Response> {
+  return fetch(`/api/public/brief/${path}`, { ...init, headers: { "content-type": "application/json" } });
+}
+
+async function problem(r: Response): Promise<string> {
+  const body = (await r.json().catch(() => null)) as { detail?: string } | null;
+  return body?.detail ?? `Something went wrong (${r.status}). Try again.`;
+}
+
 export default function CampaignBriefPage() {
+  const { token } = useParams<{ token: string }>();
+  const [options, setOptions] = useState<Options | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [sender, setSender] = useState<Sender>("instantly");
   const [instantlyAccount, setInstantlyAccount] = useState("");
   const [gmail, setGmail] = useState("");
@@ -24,16 +41,66 @@ export default function CampaignBriefPage() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  function submit(event: FormEvent) {
+  useEffect(() => {
+    call(encodeURIComponent(token))
+      .then(async (r) => {
+        if (r.status === 404) return setLoadError("This link doesn't work any more. Ask for a new one.");
+        if (!r.ok) return setLoadError(await problem(r));
+        setOptions((await r.json()) as Options);
+      })
+      .catch(() => setLoadError("Gazi didn't respond. Check your connection and reload the page."));
+  }, [token]);
+
+  const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
+
+  async function submit(event: FormEvent) {
     event.preventDefault();
     const from = sender === "instantly" ? instantlyAccount.trim() : gmail;
     if (!EMAIL.test(from)) return setError("Choose the email address the campaign sends from.");
     if (cc.trim() && !EMAIL.test(cc.trim())) return setError("The Cc address isn't a valid email.");
     if (!supplier || !buyer || !leadList) return setError("Choose a supplier, a buyer and a lead list.");
     if (!prompt.trim()) return setError("Write a prompt so Gazi knows what to say.");
+    if (!options) return;
     setError(null);
-    // shortcut: not sent anywhere yet; saving to the workspace comes with the backend for private links.
-    setSaved(true);
+    setBusy(true);
+    try {
+      const r = await call(encodeURIComponent(token), {
+        method: "POST",
+        body: JSON.stringify({
+          sender,
+          sender_email: from,
+          cc: cc.trim() || null,
+          supplier: pick(options.companies, supplier),
+          buyer: pick(options.companies, buyer),
+          lead_list: pick(options.lead_lists, leadList),
+          prompt: prompt.trim(),
+          example: example.trim() || null,
+        }),
+      });
+      if (!r.ok) return setError(await problem(r));
+      setSaved(true);
+    } catch {
+      setError("Gazi didn't respond. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loadError || !options) {
+    return (
+      <main className="center">
+        <div className="welcome">
+          <div className="wordmark" style={{ padding: 0 }}>Gazi</div>
+          {loadError ? (
+            <p className="notice notice-error" role="alert" style={{ marginTop: 40 }}>
+              {loadError}
+            </p>
+          ) : (
+            <p className="muted" style={{ marginTop: 40 }}>Loading…</p>
+          )}
+        </div>
+      </main>
+    );
   }
 
   if (saved) {
@@ -57,9 +124,17 @@ export default function CampaignBriefPage() {
       <header className="page-head" style={{ marginTop: 40, marginBottom: 8 }}>
         <div>
           <h1 className="title">Set up your campaign</h1>
-          <p className="lede">Who sends the emails, who they go to, and how Gazi should write them.</p>
+          <p className="lede">
+            For {options.workspace}: who sends the emails, who they go to, and how Gazi should write them.
+          </p>
         </div>
       </header>
+      {!options.hubspot_connected && (
+        <p className="notice notice-plain">
+          Suppliers, buyers and lead lists come from HubSpot, which isn&apos;t connected yet. Ask the person who sent
+          you this link to connect it, then reload.
+        </p>
+      )}
 
       <form className="form" onSubmit={submit} noValidate>
         <fieldset className="field">
@@ -100,8 +175,8 @@ export default function CampaignBriefPage() {
           <div className="field">
             <label htmlFor="b-gmail">Gmail account</label>
             <select id="b-gmail" className="input select" value={gmail} onChange={(e) => setGmail(e.target.value)}>
-              <option value="">Choose an account</option>
-              {GMAIL_ACCOUNTS.map((a) => (
+              <option value="">{options.gmail_accounts.length ? "Choose an account" : "No Gmail accounts connected yet"}</option>
+              {options.gmail_accounts.map((a) => (
                 <option key={a}>{a}</option>
               ))}
             </select>
@@ -122,9 +197,9 @@ export default function CampaignBriefPage() {
         </div>
 
         <div className="field-row">
-          <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={SUPPLIERS} />
-          <Pick id="b-buyer" label="Buyer" value={buyer} onChange={setBuyer} options={BUYERS} />
-          <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={LEAD_LISTS} />
+          <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.companies} />
+          <Pick id="b-buyer" label="Buyer" value={buyer} onChange={setBuyer} options={options.companies} />
+          <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
         </div>
 
         <div className="field">
@@ -157,8 +232,8 @@ export default function CampaignBriefPage() {
           </p>
         )}
         <div>
-          <button className="btn btn-primary" type="submit">
-            Save campaign setup
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save campaign setup"}
           </button>
         </div>
       </form>
@@ -166,7 +241,7 @@ export default function CampaignBriefPage() {
   );
 }
 
-function Pick(props: { id: string; label: string; value: string; onChange: (v: string) => void; options: string[] }) {
+function Pick(props: { id: string; label: string; value: string; onChange: (v: string) => void; options: Choice[] }) {
   return (
     <div className="field">
       <label htmlFor={props.id}>{props.label}</label>
@@ -179,7 +254,9 @@ function Pick(props: { id: string; label: string; value: string; onChange: (v: s
       >
         <option value="">Choose</option>
         {props.options.map((o) => (
-          <option key={o}>{o}</option>
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
         ))}
       </select>
     </div>

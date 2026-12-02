@@ -32,6 +32,8 @@ READ_ROLE = {
     "audit_log": "admin",
     "subscriptions": "viewer",
     "billing_events": "admin",
+    "brief_links": "admin",
+    "brief_submissions": "viewer",
 }
 
 # A column each table lets `authenticated` UPDATE (used for no-op cross-tenant update attempts).
@@ -771,3 +773,31 @@ def test_admin_member_changes_keep_an_owner(conn: psycopg.Connection, seed: Seed
         c.execute("select app.admin_remove_member(%s, %s)", [seed.a.id, seed.a.users["viewer"]])
         with pytest.raises(errors.CheckViolation):  # the workspace's only owner
             c.execute("select app.admin_remove_member(%s, %s)", [seed.a.id, seed.a.users["owner"]])
+
+
+# ---------------------------------------------------------------------------
+# Client links (brief pages)
+# ---------------------------------------------------------------------------
+
+
+def test_brief_token_resolves_to_its_workspace_only_while_active(conn: psycopg.Connection, seed: Seed) -> None:
+    with as_worker(conn, None) as c:
+        row = c.execute(
+            "select link_id, tenant_id from app.resolve_brief_token(%s)", [token_hash(seed.b.brief_token)]
+        ).fetchone()
+        assert row == (seed.b.rows["brief_links"], seed.b.id)
+        assert c.execute("select * from app.resolve_brief_token(%s)", [token_hash("nope")]).fetchall() == []
+    setup = [f"update public.brief_links set revoked_at = now() where id = '{seed.a.rows['brief_links']}'"]
+    with as_user(conn, seed.a.users["owner"], seed.a.id, setup=setup) as c:
+        c.execute("reset role")
+        c.execute("set local role gazi_worker")
+        assert c.execute("select * from app.resolve_brief_token(%s)", [token_hash(seed.a.brief_token)]).fetchall() == []
+
+
+def test_clients_cannot_read_brief_token_hashes_or_resolve_tokens(conn: psycopg.Connection, seed: Seed) -> None:
+    with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute("select token_hash from public.brief_links")
+    with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute("select * from app.resolve_brief_token(%s)", [token_hash(seed.a.brief_token)])

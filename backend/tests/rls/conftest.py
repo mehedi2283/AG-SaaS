@@ -39,6 +39,7 @@ class TenantSeed:
     users: dict[str, uuid.UUID] = field(default_factory=dict)  # role -> user id
     rows: dict[str, uuid.UUID] = field(default_factory=dict)  # table -> one row id
     webhook_token: str = ""
+    brief_token: str = ""
 
 
 @dataclass
@@ -291,5 +292,15 @@ def _seed_tenant(conn: psycopg.Connection, slug: str) -> TenantSeed:
     t.rows["audit_log"] = ins(
         "insert into public.audit_log (tenant_id, actor_kind, action) values (%s, 'system', 'seed') returning id",
         [tid],
+    )
+    t.brief_token = f"br_{slug}_{uuid.uuid4().hex}"
+    t.rows["brief_links"] = ins(
+        "insert into public.brief_links (tenant_id, name, token_hash, token_prefix) values (%s, 'Client', %s, %s)"
+        " returning id",
+        [tid, token_hash(t.brief_token), t.brief_token[:10]],
+    )
+    t.rows["brief_submissions"] = ins(
+        "insert into public.brief_submissions (tenant_id, link_id, payload) values (%s, %s, '{}') returning id",
+        [tid, t.rows["brief_links"]],
     )
     return t
