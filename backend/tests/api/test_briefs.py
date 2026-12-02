@@ -119,6 +119,7 @@ def _brief(**overrides: Any) -> dict[str, Any]:
         "buyer": {"id": "1", "name": "Foodco"},
         "lead_list": {"id": "10", "name": "Spice importers"},
         "prompt": "Introduce the spice range.",
+        "example": "Subject: Spice range\n\nHello, we make spice blends.",
         **overrides,
     }
 
@@ -165,7 +166,14 @@ async def test_bad_answers_are_rejected(bapi: Harness, seed: Seed) -> None:
     headers = await _workspace(bapi, seed, hubspot=True, instantly=True)
     link = (await bapi.client.post("/v1/brief-links", json={"name": "Client"}, headers=headers)).json()
     token = link["url_path"].removeprefix("/brief/")
-    for bad in (_brief(sender_emails=["not-an-email"]), _brief(sender_emails=[]), _brief(prompt=""), _brief(extra="x")):
+    for bad in (
+        _brief(sender_emails=["not-an-email"]),
+        _brief(sender_emails=[]),
+        _brief(prompt=""),
+        _brief(example=""),
+        {k: v for k, v in _brief().items() if k != "example"},
+        _brief(extra="x"),
+    ):
         assert (await bapi.client.post(f"/public/brief/{token}", json=bad)).status_code == 422
 
 

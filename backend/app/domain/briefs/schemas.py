@@ -52,7 +52,7 @@ class BriefIn(BaseModel):
     buyer: Choice
     lead_list: Choice
     prompt: str = Field(min_length=1, max_length=5000)
-    example: str | None = Field(default=None, max_length=10000)
+    example: str = Field(min_length=1, max_length=10000)  # written with "Write example" and checked by the client
 
 
 class InstantlyAccountIn(BaseModel):

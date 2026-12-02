@@ -49,6 +49,8 @@ export default function CampaignBriefPage() {
   const [leadList, setLeadList] = useState("");
   const [prompt, setPrompt] = useState("");
   const [example, setExample] = useState("");
+  // What the example was written for; changing supplier, buyer or prompt means writing it again.
+  const [exampleFor, setExampleFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -71,6 +73,9 @@ export default function CampaignBriefPage() {
 
   const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
 
+  const current = `${supplier}|${buyer}|${prompt.trim()}`;
+  const exampleReady = Boolean(example.trim()) && exampleFor === current;
+
   async function writeExample() {
     if (
       example.trim() &&
@@ -91,6 +96,7 @@ export default function CampaignBriefPage() {
       if (!r.ok) return setExampleError(await problem(r));
       const draft = (await r.json()) as { subject: string; body: string };
       setExample(`Subject: ${draft.subject}\n\n${draft.body}`);
+      setExampleFor(current);
     } catch {
       setExampleError(
         "Gazi didn't respond. Check your connection and try again.",
@@ -148,6 +154,8 @@ export default function CampaignBriefPage() {
       return setError("Choose a supplier, a buyer and a lead list.");
     if (!prompt.trim())
       return setError("Write a prompt so Gazi knows what to say.");
+    if (!exampleReady)
+      return setError("Write the example and check it before saving.");
     if (!options) return;
     setError(null);
     setBusy(true);
@@ -162,7 +170,7 @@ export default function CampaignBriefPage() {
           buyer: pick(options.companies, buyer),
           lead_list: pick(options.lead_lists, leadList),
           prompt: prompt.trim(),
-          example: example.trim() || null,
+          example: example.trim(),
         }),
       });
       if (!r.ok) return setError(await problem(r));
@@ -487,9 +495,20 @@ export default function CampaignBriefPage() {
           </p>
         )}
         <div>
-          <button className="btn btn-primary" type="submit" disabled={busy}>
+          <button
+            className="btn btn-primary"
+            type="submit"
+            disabled={busy || !exampleReady}
+          >
             {busy ? "Saving…" : "Save campaign setup"}
           </button>
+          {!exampleReady && (
+            <p className="hint" style={{ marginTop: 8 }}>
+              {example.trim()
+                ? "The supplier, buyer or prompt changed. Write the example again and check it before saving."
+                : "Write the example and check it first. Nothing is saved until you do."}
+            </p>
+          )}
         </div>
       </form>
     </main>
