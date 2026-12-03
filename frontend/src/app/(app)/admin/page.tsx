@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { formatDate, formatTokens } from "@/components/billing/Billing";
 import {
@@ -15,7 +15,7 @@ import {
 import { useWorkspace } from "@/lib/workspace";
 import { SkeletonRows } from "@/components/Skeleton";
 
-type Tab = "workspaces" | "users" | "activity";
+type Tab = "workspaces" | "users" | "activity" | "settings";
 
 const ROLES: Role[] = ["owner", "admin", "member", "viewer"];
 const ROLE_LABEL: Record<Role, string> = { owner: "Owner", admin: "Admin", member: "Member", viewer: "Viewer" };
@@ -78,6 +78,7 @@ export default function AdminPage() {
     { key: "workspaces", label: "Workspaces", count: tenants?.length },
     { key: "users", label: "People", count: users?.length },
     { key: "activity", label: "Activity" },
+    { key: "settings", label: "Platform settings" },
   ];
 
   return (
@@ -112,6 +113,7 @@ export default function AdminPage() {
       {tab === "workspaces" && tenants && <Workspaces tenants={tenants} onChanged={load} />}
       {tab === "users" && users && <People users={users} onChanged={load} />}
       {tab === "activity" && activity && <Activity rows={activity} />}
+      {tab === "settings" && <OpenAiKey onChanged={load} />}
       {!error && !tenants && <SkeletonRows />}
     </div>
   );
@@ -482,6 +484,7 @@ function detail(a: AdminActivity): string {
   if ("from" in d && "to" in d) return `${String(d.from ?? "none")} to ${String(d.to ?? "none")}`;
   if ("provider" in d) return String(d.provider);
   if ("tokens" in d) return `${formatTokens(Number(d.tokens))} tokens`;
+  if ("name" in d) return `${String(d.name)}${"last4" in d ? `, ending ${String(d.last4)}` : ""}`;
   return "";
 }
 
@@ -516,5 +519,116 @@ function Activity({ rows }: { rows: AdminActivity[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Platform settings
+// ---------------------------------------------------------------------------
+
+type SecretStatus = { name: string; key_last4: string; updated_at: string; updated_by_email: string | null };
+
+// shortcut: any superuser can set the platform OpenAI key here (stored encrypted, shown masked); make the change
+// flow stricter when there are more superusers.
+function OpenAiKey({ onChanged }: { onChanged: () => Promise<void> }) {
+  const { toast } = useWorkspace();
+  const [saved, setSaved] = useState<SecretStatus | null | undefined>(undefined);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setSaved(await api<SecretStatus | null>("/v1/admin/openai-key"));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const body = JSON.stringify({ api_key: value.trim() });
+      setSaved(await api<SecretStatus>("/v1/admin/openai-key", { method: "PUT", body }));
+      setValue("");
+      toast("Saved the OpenAI key. Gazi uses it within a minute.");
+      await onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clear() {
+    const ask = "Remove the saved OpenAI key? Gazi goes back to the key in the server's secret file, if there is one.";
+    if (!window.confirm(ask)) return;
+    try {
+      await api("/v1/admin/openai-key", { method: "DELETE" });
+      setSaved(null);
+      toast("Removed the saved OpenAI key");
+      await onChanged();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    }
+  }
+
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2 className="section-title">OpenAI key</h2>
+        <p className="muted small">
+          One key for every workspace: AI writing, reply drafts, lead scoring and client-page examples. Gazi checks it
+          with OpenAI before saving, stores it encrypted, and only ever shows the last four characters.
+        </p>
+      </div>
+      <div className="row-status" style={{ marginBottom: 12 }}>
+        <span className={saved ? "dot dot-on" : "dot"} aria-hidden="true" />
+        {saved === undefined ? (
+          <span className="muted">Checking…</span>
+        ) : saved ? (
+          <span>
+            Saved, ending <span className="num">{saved.key_last4}</span>, {when(saved.updated_at)}
+            {saved.updated_by_email ? ` by ${saved.updated_by_email}` : ""}
+          </span>
+        ) : (
+          <span className="muted">None saved here. Gazi uses the key in the server&apos;s secret file, if any.</span>
+        )}
+      </div>
+      <form onSubmit={save} noValidate style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+        <div className="field" style={{ flex: 1, minWidth: 240 }}>
+          <label htmlFor="openai-key">{saved ? "Replace with a new key" : "API key"}</label>
+          <input
+            id="openai-key"
+            className="input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="sk-…"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </div>
+        <button className="btn btn-primary" type="submit" disabled={busy || !value.trim()}>
+          {busy ? "Checking with OpenAI…" : "Check and save"}
+        </button>
+        {saved && (
+          <button className="btn btn-quiet btn-danger" type="button" onClick={() => void clear()}>
+            Remove
+          </button>
+        )}
+      </form>
+      {error && (
+        <p className="notice notice-error" role="alert" style={{ marginTop: 12 }}>
+          {error}
+        </p>
+      )}
+    </section>
   );
 }

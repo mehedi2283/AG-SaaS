@@ -36,7 +36,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["http"] = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10))
     ctx["queue"] = ArqQueue(ctx["redis"])
     ctx["limits"] = RateLimiter(ctx["redis"])
-    ctx["llm"] = LlmClient(ctx["http"], settings, ctx["limits"])
+    ctx["llm"] = LlmClient(ctx["http"], settings, ctx["limits"], ctx["crypto"])
     log.info("worker.started")
 
 

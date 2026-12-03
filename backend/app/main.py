@@ -97,7 +97,9 @@ def create_app(
             app.state.http = http
         # The client page's "Write example" calls the model from the API; it shares the workers' Redis rate limits.
         app.state.llm = (
-            LlmClient(app.state.http, settings, RateLimiter(app.state.redis)) if app.state.redis is not None else None
+            LlmClient(app.state.http, settings, RateLimiter(app.state.redis), app.state.crypto)
+            if app.state.redis is not None
+            else None
         )
         yield
         for close in reversed(owned):

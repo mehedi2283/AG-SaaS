@@ -801,3 +801,46 @@ def test_clients_cannot_read_brief_token_hashes_or_resolve_tokens(conn: psycopg.
     with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
         with pytest.raises(errors.InsufficientPrivilege):
             c.execute("select * from app.resolve_brief_token(%s)", [token_hash(seed.a.brief_token)])
+
+
+SET_SECRET = "select app.admin_set_platform_secret('openai_api_key', '\\x01', '\\x02', '\\x03', 'abcd')"
+
+
+def test_only_superusers_set_or_see_platform_secrets(conn: psycopg.Connection, seed: Seed) -> None:
+    for query in (
+        SET_SECRET,
+        "select * from app.admin_platform_secrets()",
+        "select app.admin_clear_platform_secret('openai_api_key')",
+    ):
+        with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+            with pytest.raises(errors.InsufficientPrivilege):
+                c.execute(query)
+    with as_user(conn, seed.outsider, None, setup=_make_admin(seed.outsider)) as c:
+        c.execute(SET_SECRET)
+        assert c.execute("select name, key_last4 from app.admin_platform_secrets()").fetchall() == [
+            ("openai_api_key", "abcd")
+        ]
+        assert scalar(c, "select count(*) from app.admin_activity(10) where action = 'platform.secret_set'") == 1
+        with pytest.raises(errors.InsufficientPrivilege):  # superusers get the masked status, never the ciphertext
+            c.execute("select * from app.platform_secret('openai_api_key')")
+
+
+def test_platform_secrets_table_is_closed_to_app_roles(conn: psycopg.Connection, seed: Seed) -> None:
+    for role in ("authenticated", "gazi_worker", "anon", "service_role"):
+        with as_role(conn, role) as c:
+            with pytest.raises(errors.InsufficientPrivilege):
+                c.execute("select * from public.platform_secrets")
+
+
+def test_workers_read_the_ciphertext_through_the_function(conn: psycopg.Connection, seed: Seed) -> None:
+    conn.execute("begin")
+    try:
+        conn.execute(
+            "insert into public.platform_secrets (name, wrapped_dek, ciphertext, nonce, key_last4)"
+            " values ('openai_api_key', '\\x01', '\\x02', '\\x03', 'abcd')"
+        )
+        conn.execute("set local role gazi_worker")
+        row = conn.execute("select ciphertext from app.platform_secret('openai_api_key')").fetchone()
+        assert row is not None and bytes(row[0]) == b"\x02"
+    finally:
+        conn.execute("rollback")

@@ -12,6 +12,7 @@ Errors are classified: 429/5xx/timeouts retry later (arq.Retry); other 4xx are p
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, TypeVar
@@ -24,6 +25,7 @@ from arq import Retry
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings
+from app.core.crypto import Crypto, Sealed
 from app.core.errors import PaymentRequired
 from app.db.tenant_tx import as_worker
 from app.domain.billing.service import ensure_access, ensure_token_budget
@@ -36,6 +38,9 @@ log = structlog.get_logger()
 T = TypeVar("T", bound=BaseModel)
 
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
+OPENAI_KEY_AAD = b"platform:openai_api_key"
+_KEY_TTL = 60.0  # seconds; a key changed in /admin reaches every worker within a minute
 # Estimated USD per 1M tokens (input, output), for usage_logs.cost_usd_est. Update from OpenAI's price list.
 PRICES: dict[str, tuple[Decimal, Decimal]] = {
     "gpt-5.5": (Decimal("1.25"), Decimal("10.00")),
@@ -54,10 +59,31 @@ class LlmResult:
 
 
 class LlmClient:
-    def __init__(self, http: httpx.AsyncClient, settings: Settings, limits: RateLimiter) -> None:
+    def __init__(
+        self, http: httpx.AsyncClient, settings: Settings, limits: RateLimiter, crypto: Crypto | None = None
+    ) -> None:
         self._http = http
         self._settings = settings
         self._limits = limits
+        self._crypto = crypto
+        self._saved_key: tuple[float, str | None] | None = None
+
+    async def _api_key(self, conn: asyncpg.Connection) -> str | None:
+        """The key a superuser saved in /admin, else the server's secret file."""
+        if self._crypto is not None:
+            if self._saved_key is None or time.monotonic() - self._saved_key[0] > _KEY_TTL:
+                row = await conn.fetchrow(
+                    "select wrapped_dek, ciphertext, nonce from app.platform_secret('openai_api_key')"
+                )
+                saved = None
+                if row is not None:
+                    sealed = Sealed(row["ciphertext"], row["nonce"])
+                    saved = self._crypto.decrypt(row["wrapped_dek"], sealed, OPENAI_KEY_AAD).decode()
+                self._saved_key = (time.monotonic(), saved)
+            if self._saved_key[1]:
+                return self._saved_key[1]
+        file_key = self._settings.openai_api_key
+        return file_key.get_secret_value() if file_key else None
 
     async def complete(
         self,
@@ -73,17 +99,17 @@ class LlmClient:
         ref_id: UUID | None,
         job_id: str | None,
     ) -> LlmResult:
-        key = self._settings.openai_api_key
-        if key is None:
-            raise JobFailed("llm_not_configured", "GAZI_OPENAI_API_KEY is not set")
         # Short transactions only: no DB transaction stays open during the (slow) model call, and the usage row is
         # committed even if the caller's own work fails afterwards.
         try:
             async with as_worker(pool, tenant_id) as conn:
                 await ensure_access(conn, self._settings)
                 await ensure_token_budget(conn, self._settings, worker=True)
+                key = await self._api_key(conn)
         except PaymentRequired as exc:
             raise JobFailed(exc.error_code) from exc
+        if key is None:
+            raise JobFailed("llm_not_configured", "no OpenAI key: set one in /admin or GAZI_OPENAI_API_KEY")
 
         body: dict[str, Any] = {
             "model": model,
@@ -101,7 +127,7 @@ class LlmClient:
                 response = await self._http.post(
                     OPENAI_URL,
                     json=body,
-                    headers={"Authorization": f"Bearer {key.get_secret_value()}"},
+                    headers={"Authorization": f"Bearer {key}"},
                     timeout=httpx.Timeout(120, connect=10),
                 )
             except httpx.TimeoutException as exc:

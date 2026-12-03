@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from typing import Any
 from uuid import UUID
 
+import httpx
 import psycopg
 import pytest
+from pydantic import SecretStr
 
-from tests.api.conftest import Harness, auth, unique_slug
+from app.core.config import Settings
+from app.core.crypto import Crypto
+from app.db.pool import create_pool
+from app.db.tenant_tx import as_worker
+from app.llm.client import LlmClient
+from app.main import create_app
+from app.workers.limits import RateLimiter
+from tests.api.conftest import FakeAuthAdmin, FakeQueue, Harness, auth, unique_slug
 from tests.rls.conftest import Seed
 
 pytestmark = pytest.mark.anyio
@@ -111,3 +121,59 @@ async def test_disable_and_enable_a_login(api: Harness, seed: Seed, superuser_id
     assert api.auth_admin.logins == [(target, False), (target, True)]
     r = await api.client.post(f"/v1/admin/users/{superuser_id}/login", json={"enabled": False}, headers=headers)
     assert r.status_code == 409 and r.json()["error_code"] == "cannot_disable_superuser"
+
+
+GOOD_KEY = "sk-proj-" + "a" * 40 + "Wxyz"
+
+
+def _openai(request: httpx.Request) -> httpx.Response:
+    ok = request.headers["authorization"] == f"Bearer {GOOD_KEY}"
+    return httpx.Response(200 if ok else 401, json={"data": []} if ok else {"error": {"message": "bad key"}})
+
+
+@pytest.fixture
+async def oapi(settings: Settings, crypto: Crypto, dsn: str) -> AsyncIterator[tuple[Harness, Any]]:
+    pool = await create_pool(settings.database_url.get_secret_value(), max_size=4)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_openai)) as http:
+        app = create_app(settings, pool=pool, queue=FakeQueue(), auth_admin=FakeAuthAdmin(), crypto=crypto, http=http)
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                yield Harness(client, FakeQueue(), FakeAuthAdmin(), crypto, dsn), pool
+    await pool.close()
+
+
+async def test_superuser_sets_the_openai_key_and_workers_use_it(
+    oapi: tuple[Harness, Any], seed: Seed, superuser_id: UUID, superuser: psycopg.Connection, settings: Settings
+) -> None:
+    h, pool = oapi
+    me = auth(superuser_id)
+    assert (await h.client.get("/v1/admin/openai-key", headers=me)).json() is None
+
+    r = await h.client.put("/v1/admin/openai-key", json={"api_key": "sk-proj-" + "b" * 40}, headers=me)
+    assert r.status_code == 422 and r.json()["error_code"] == "openai_key_rejected"  # checked before saving
+    r = await h.client.put("/v1/admin/openai-key", json={"api_key": GOOD_KEY}, headers=me)
+    assert r.status_code == 200, r.text
+    assert r.json()["key_last4"] == "Wxyz" and GOOD_KEY not in r.text
+    assert (await h.client.get("/v1/admin/openai-key", headers=me)).json()["key_last4"] == "Wxyz"
+
+    stored = superuser.execute("select ciphertext from public.platform_secrets").fetchone()
+    assert stored is not None and GOOD_KEY.encode() not in bytes(stored[0])  # encrypted at rest
+
+    # The model client prefers the saved key over the server file.
+    from_file = settings.model_copy(update={"openai_api_key": SecretStr("sk-from-file")})
+    llm = LlmClient(httpx.AsyncClient(), from_file, RateLimiter(None), h.crypto)
+    async with as_worker(pool, seed.a.id) as conn:
+        assert await llm._api_key(conn) == GOOD_KEY
+
+    assert (await h.client.delete("/v1/admin/openai-key", headers=me)).status_code == 204
+    llm = LlmClient(httpx.AsyncClient(), from_file, RateLimiter(None), h.crypto)
+    async with as_worker(pool, seed.a.id) as conn:
+        assert await llm._api_key(conn) == "sk-from-file"  # cleared: back to the file
+
+
+async def test_only_superusers_touch_the_openai_key(api: Harness, seed: Seed) -> None:
+    owner = auth(seed.a.users["owner"], seed.a.id, "owner")
+    for method in ("GET", "PUT", "DELETE"):
+        r = await api.client.request(method, "/v1/admin/openai-key", headers=owner, json={"api_key": GOOD_KEY})
+        assert r.status_code == 403 and r.json()["error_code"] == "not_platform_admin", method

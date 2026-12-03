@@ -34,7 +34,8 @@ preferences), then `docs/architecture.md`. Update `docs/status.md` at the end of
 1. Multi-tenant everywhere
    - Every table has `tenant_id uuid not null default app.tenant_id()` and RLS ENABLED + FORCED, with policies
      for each operation. Only exemptions: `tenants` (id is the tenant), `users` (identity spans tenants), and
-     the platform-level `platform_admins` / `platform_audit` (superusers, 2026-11-20).
+     the platform-level `platform_admins` / `platform_audit` (superusers, 2026-11-20) and `platform_secrets`
+     (superuser-set platform keys, 2026-12-03; only via app.admin_* / app.platform_secret functions).
    - No role is granted INSERT/UPDATE on tenant_id; it always comes from the column default.
    - Tenant-to-tenant references are composite FKs on (tenant_id, id).
    - New tables must also: revoke from anon/service_role (default privileges already do this), use
@@ -52,7 +53,8 @@ preferences), then `docs/architecture.md`. Update `docs/status.md` at the end of
    - Per-tenant keys (Instantly, HeyReach), the Calendly link and sender signatures are
      envelope-encrypted (AES-256-GCM, per-tenant DEK, KEK from a Docker secret). Never plaintext, never in code
      or committed env files.
-   - OpenAI uses ONE platform key (Docker secret), not per-tenant keys. Before every LLM call, check the
+   - OpenAI uses ONE platform key, not per-tenant keys: the one a superuser saves in /admin (envelope-encrypted in
+     `platform_secrets`), else the Docker secret. Before every LLM call, check the
      tenant's monthly token cap against usage_logs; over the cap → fail with error_code `llm_quota_exceeded`.
    - Decrypt only via `app/core/crypto.py`, only in memory. The API returns masked values only.
    - Never log secrets. The structlog redaction processor must stay in the chain.

@@ -10,11 +10,14 @@ from __future__ import annotations
 from uuid import UUID
 
 import asyncpg
+import httpx
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.deps import get_auth_admin, get_billing, user_db
+from app.api.deps import get_auth_admin, get_billing, get_crypto, user_db
+from app.api.public import get_http
 from app.core.auth import Principal, current_principal
 from app.core.config import Settings, app_settings
+from app.core.crypto import Crypto
 from app.core.errors import Forbidden
 from app.domain.admin import repo, service
 from app.domain.admin.schemas import (
@@ -25,6 +28,8 @@ from app.domain.admin.schemas import (
     FreeAccessChange,
     LoginChange,
     MemberRoleChange,
+    OpenAiKeyIn,
+    PlatformSecretOut,
     TenantStatusChange,
 )
 from app.domain.tenants.repo import is_platform_admin
@@ -113,3 +118,27 @@ async def set_login(
 ) -> AdminUser:
     """Disable (ban) or re-enable someone's login across every workspace."""
     return await service.set_login_enabled(conn, principal, auth_admin, user_id, body.enabled)
+
+
+# shortcut: the platform OpenAI key is set here by any superuser (stored encrypted, shown masked); move it to a
+# stricter flow (KMS / two-person change) when there are more superusers.
+@router.get("/openai-key")
+async def get_openai_key(conn: asyncpg.Connection = Depends(admin_db)) -> PlatformSecretOut | None:
+    return await repo.platform_secret(conn, "openai_api_key")
+
+
+@router.put("/openai-key")
+async def set_openai_key(
+    body: OpenAiKeyIn,
+    conn: asyncpg.Connection = Depends(admin_db),
+    crypto: Crypto = Depends(get_crypto),
+    http: httpx.AsyncClient = Depends(get_http),
+) -> PlatformSecretOut:
+    return await service.set_openai_key(conn, crypto, http, body.api_key)
+
+
+@router.delete("/openai-key", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_openai_key(conn: asyncpg.Connection = Depends(admin_db)) -> Response:
+    """Back to the key in the server's secret file (if any)."""
+    await repo.clear_platform_secret(conn, "openai_api_key")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

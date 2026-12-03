@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import Role
 
@@ -80,3 +80,17 @@ class MemberRoleChange(BaseModel):
 class LoginChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
+
+
+class OpenAiKeyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    api_key: str = Field(pattern=r"^sk-[A-Za-z0-9_-]{20,300}$")
+
+
+class PlatformSecretOut(BaseModel):
+    """Masked: never the key itself."""
+
+    name: str
+    key_last4: str
+    updated_at: datetime
+    updated_by_email: str | None
