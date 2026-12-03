@@ -6,13 +6,16 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import asyncpg
+import httpx
 import structlog
 
 from app.core.auth import Principal
 from app.core.config import Settings
-from app.core.errors import Conflict
+from app.core.crypto import Crypto
+from app.core.errors import Conflict, ServiceUnavailable, Unprocessable
 from app.domain.admin import repo
-from app.domain.admin.schemas import AdminTenant, AdminUser
+from app.domain.admin.schemas import AdminTenant, AdminUser, PlatformSecretOut
+from app.llm.client import OPENAI_KEY_AAD, OPENAI_MODELS_URL
 from app.providers.gotrue import AuthAdmin
 from app.providers.stripe import BillingProvider
 
@@ -62,3 +65,26 @@ async def set_login_enabled(
     return target.model_copy(
         update={"login_enabled": enabled, "banned_until": None if enabled else target.banned_until or datetime.now(UTC)}
     )
+
+
+async def set_openai_key(
+    conn: asyncpg.Connection, crypto: Crypto, http: httpx.AsyncClient, api_key: str
+) -> PlatformSecretOut:
+    """Checks the key with OpenAI first, so a wrong paste is caught here instead of in every AI call."""
+    try:
+        r = await http.get(OPENAI_MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=20)
+    except httpx.HTTPError as exc:
+        raise ServiceUnavailable("OpenAI didn't answer. Try again in a minute.", code="openai_unavailable") from exc
+    if r.status_code == 401:
+        raise Unprocessable("OpenAI says this key is wrong or has been deleted.", code="openai_key_rejected")
+    if r.status_code != 200:
+        log.warning("admin.openai_check_failed", status=r.status_code, error_code="openai_check_failed")
+        raise ServiceUnavailable(f"OpenAI answered {r.status_code}. Try again in a minute.", code="openai_unavailable")
+    wrapped = crypto.new_wrapped_dek()
+    await repo.set_platform_secret(
+        conn, "openai_api_key", wrapped, crypto.encrypt(wrapped, api_key.encode(), OPENAI_KEY_AAD), api_key[-4:]
+    )
+    log.info("admin.openai_key_set")
+    saved = await repo.platform_secret(conn, "openai_api_key")
+    assert saved is not None
+    return saved

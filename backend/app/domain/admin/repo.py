@@ -10,8 +10,9 @@ from uuid import UUID
 import asyncpg
 import structlog
 
+from app.core.crypto import Sealed
 from app.core.errors import NotFound, Unprocessable
-from app.domain.admin.schemas import AdminActivity, AdminMember, AdminTenant, AdminUser
+from app.domain.admin.schemas import AdminActivity, AdminMember, AdminTenant, AdminUser, PlatformSecretOut
 
 
 async def _set_request_id(conn: asyncpg.Connection) -> None:
@@ -91,3 +92,26 @@ async def log(
     conn: asyncpg.Connection, action: str, tenant_id: UUID | None, user_id: UUID | None, diff: dict[str, Any]
 ) -> None:
     await _call(conn, "select app.admin_log($1, $2, $3, $4)", action, tenant_id, user_id, diff)
+
+
+async def platform_secret(conn: asyncpg.Connection, name: str) -> PlatformSecretOut | None:
+    row = await conn.fetchrow("select * from app.admin_platform_secrets() where name = $1", name)
+    return PlatformSecretOut(**dict(row)) if row else None
+
+
+async def set_platform_secret(
+    conn: asyncpg.Connection, name: str, wrapped_dek: bytes, sealed: Sealed, last4: str
+) -> None:
+    await _call(
+        conn,
+        "select app.admin_set_platform_secret($1, $2, $3, $4, $5)",
+        name,
+        wrapped_dek,
+        sealed.ciphertext,
+        sealed.nonce,
+        last4,
+    )
+
+
+async def clear_platform_secret(conn: asyncpg.Connection, name: str) -> None:
+    await _call(conn, "select app.admin_clear_platform_secret($1)", name)
