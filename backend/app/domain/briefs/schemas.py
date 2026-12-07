@@ -79,9 +79,15 @@ class ExampleIn(BaseModel):
     file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
 
 
+class FindingOut(BaseModel):
+    fact: str
+    source: str
+
+
 class ExampleOut(BaseModel):
     subject: str
     body: str
+    findings: list[FindingOut]  # what the example is based on: web research, HubSpot, attachments
     prompt_version: int
 
 

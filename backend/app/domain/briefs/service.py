@@ -31,6 +31,7 @@ from app.domain.briefs.schemas import (
     Choice,
     ExampleIn,
     ExampleOut,
+    FindingOut,
     InstantlyAccountIn,
     InstantlyAccountOut,
 )
@@ -39,7 +40,7 @@ from app.domain.tenants.service import resolve_ai_settings
 from app.domain.webhooks.endpoints import token_hash
 from app.llm.client import LlmClient
 from app.llm.guards import check_step
-from app.llm.outputs import EmailStep
+from app.llm.outputs import BriefExample
 from app.llm.prompts import ensure_prompt
 from app.providers.http import ProviderError
 from app.providers.hubspot import HubSpotClient
@@ -315,7 +316,7 @@ async def example(
                 model=ai.writing_model,
                 system=prompt.system,
                 user=user + feedback,
-                output=EmailStep,
+                output=BriefExample,
                 temperature=prompt.temperature,
                 ref_table="brief_links",
                 ref_id=link_id,
@@ -332,10 +333,11 @@ async def example(
                 ) from exc
             log.error("brief.example_failed", error_code=exc.error_code)
             raise ServiceUnavailable("Gazi couldn't write an example. Try again.", code="llm_failed") from exc
-        draft: EmailStep = result.output
+        draft: BriefExample = result.output
         problems = check_step("email", 1, draft.subject, draft.body)
         if not problems:
-            return ExampleOut(subject=draft.subject, body=draft.body, prompt_version=prompt.version)
+            findings = [FindingOut(fact=f.fact, source=f.source) for f in draft.findings[:12]]
+            return ExampleOut(subject=draft.subject, body=draft.body, findings=findings, prompt_version=prompt.version)
     log.warning("brief.example_rejected", problems=problems, error_code="llm_guard_failed")
     raise Unprocessable("Gazi's example broke the writing rules twice. Try again.", code="llm_guard_failed")
 

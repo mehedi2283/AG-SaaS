@@ -43,6 +43,19 @@ class LeadScore(_Out):
     reason: str = Field(max_length=500)
 
 
+class Finding(_Out):
+    fact: str = Field(min_length=1, max_length=400)
+    source: str = Field(min_length=1, max_length=400)  # a web address, "HubSpot", or an attached file's name
+
+
+class BriefExample(_Out):
+    """The client page's example email plus what it was based on (shown to the client, never sent)."""
+
+    subject: str = Field(min_length=1, max_length=150)
+    body: str = Field(min_length=1, max_length=4000)
+    findings: list[Finding]  # no length limit in the schema (strict mode); trimmed in code
+
+
 class WeeklySummary(_Out):
     summary: str = Field(min_length=1, max_length=3000)
 
