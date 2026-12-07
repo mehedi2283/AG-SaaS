@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from urllib.parse import quote
 from uuid import UUID
 
 import asyncpg
@@ -46,3 +47,14 @@ async def list_submissions(
     conn: asyncpg.Connection = Depends(tenant_db),
 ) -> list[BriefSubmissionOut]:
     return await service.list_submissions(conn, link_id)
+
+
+@router.get("/brief-files/{file_id}")
+async def download_file(
+    file_id: UUID, _: TenantContext = Depends(current_tenant), conn: asyncpg.Connection = Depends(tenant_db)
+) -> Response:
+    name, content_type, data = await service.get_file(conn, file_id)
+    quoted = quote(name)
+    return Response(
+        data, media_type=content_type, headers={"content-disposition": f"attachment; filename*=UTF-8''{quoted}"}
+    )

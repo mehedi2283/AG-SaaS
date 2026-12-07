@@ -21,6 +21,8 @@ from app.core.errors import NotFound, ServiceUnavailable, Unprocessable
 from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
 from app.domain.briefs.schemas import (
+    MAX_FILE_BYTES,
+    BriefFileOut,
     BriefIn,
     BriefLinkCreated,
     BriefLinkOut,
@@ -94,12 +96,26 @@ async def revoke_link(conn: asyncpg.Connection, ctx: TenantContext, link_id: UUI
 async def list_submissions(conn: asyncpg.Connection, link_id: UUID | None) -> list[BriefSubmissionOut]:
     rows = await conn.fetch(
         """
-        select id, link_id, payload, created_at from public.brief_submissions
-         where $1::uuid is null or link_id = $1 order by created_at desc limit 100
+        select s.id, s.link_id, s.payload, s.created_at,
+               coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name,
+                                 'content_type', f.content_type, 'size_bytes', f.size_bytes) order by f.created_at)
+                           from public.brief_files f where f.submission_id = s.id), '[]') as files
+          from public.brief_submissions s
+         where $1::uuid is null or s.link_id = $1 order by s.created_at desc limit 100
         """,
         link_id,
     )
     return [BriefSubmissionOut(**dict(r)) for r in rows]
+
+
+async def get_file(conn: asyncpg.Connection, file_id: UUID) -> tuple[str, str, bytes]:
+    """A file saved with an answer (RLS: this workspace, viewer and up). Unsaved uploads aren't listed anywhere."""
+    row = await conn.fetchrow(
+        "select name, content_type, data from public.brief_files where id = $1 and submission_id is not null", file_id
+    )
+    if row is None:
+        raise NotFound("That file doesn't exist.", code="not_found")
+    return row["name"], row["content_type"], bytes(row["data"])
 
 
 # ---- public side (the client's link, no sign-in) ----
@@ -220,12 +236,22 @@ async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, to
         )
         if recent >= _SUBMISSIONS_PER_HOUR:
             raise Unprocessable("Too many submissions from this link. Try again later.", code="brief_rate_limited")
-        await conn.execute(
-            "insert into public.brief_submissions (link_id, payload) values ($1, $2)",
+        submission_id = await conn.fetchval(
+            "insert into public.brief_submissions (link_id, payload) values ($1, $2) returning id",
             link_id,
             body.model_dump(mode="json"),
         )
-    log.info("brief.submitted", link_id=str(link_id))
+        if body.file_ids:
+            kept = await conn.execute(
+                "update public.brief_files set submission_id = $1"
+                " where link_id = $2 and submission_id is null and id = any($3::uuid[])",
+                submission_id,
+                link_id,
+                body.file_ids,
+            )
+            if kept != f"UPDATE {len(set(body.file_ids))}":
+                raise Unprocessable("A file is missing. Upload it again.", code="brief_file_missing")
+    log.info("brief.submitted", link_id=str(link_id), files=len(body.file_ids))
 
 
 _EXAMPLES_PER_HOUR = 30  # per link; each one is a paid model call
@@ -262,6 +288,7 @@ async def example(
             raise Unprocessable("HubSpot isn't connected to this workspace yet.", code="hubspot_not_connected") from exc
         ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
         prompt = await ensure_prompt(conn, "brief_example", ai.writing_model)
+        files = await _link_files(conn, link_id, body.file_ids)
     hubspot = HubSpotClient(http, config["api_key"])
     try:
         supplier, buyer = await hubspot.company(body.supplier_id), await hubspot.company(body.buyer_id)
@@ -270,7 +297,13 @@ async def example(
         raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
 
     user = prompt.render(
-        {"instructions": body.prompt.strip(), "supplier": _describe(supplier), "buyer": _describe(buyer)}
+        {
+            "instructions": body.prompt.strip(),
+            "supplier": _describe(supplier),
+            "buyer": _describe(buyer),
+            "attachments": ", ".join(name for name, _, _ in files) or "none",
+            "research": "yes: search the web as described above" if body.research else "no: use only what is given",
+        }
     )
     problems: list[str] = []
     for _ in range(2):  # one retry with the guard's findings fed back (rule 5: never trust the prompt alone)
@@ -287,6 +320,8 @@ async def example(
                 ref_table="brief_links",
                 ref_id=link_id,
                 job_id=None,
+                web_search=body.research,
+                files=files,
             )
         except Retry as exc:
             raise ServiceUnavailable("Gazi's AI is busy. Try again in a minute.", code="llm_busy") from exc
@@ -303,3 +338,49 @@ async def example(
             return ExampleOut(subject=draft.subject, body=draft.body, prompt_version=prompt.version)
     log.warning("brief.example_rejected", problems=problems, error_code="llm_guard_failed")
     raise Unprocessable("Gazi's example broke the writing rules twice. Try again.", code="llm_guard_failed")
+
+
+_UPLOADS_PER_HOUR = 30  # per link
+_FILE_TYPES = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd8\xff": "image/jpeg"}
+
+
+async def upload_file(pool: asyncpg.Pool, token: str, name: str, data: bytes) -> BriefFileOut:
+    """Stores an upload for this link. The type comes from the file's own first bytes, not the client's claim."""
+    link_id, tenant_id, _ = await _resolve(pool, token)
+    if not data or len(data) > MAX_FILE_BYTES:
+        raise Unprocessable("Files must be under 10 MB.", code="brief_file_too_large")
+    content_type = next((t for magic, t in _FILE_TYPES.items() if data.startswith(magic)), None)
+    if content_type is None:
+        raise Unprocessable("Upload a PDF, PNG or JPEG file.", code="brief_file_type")
+    name = (name.strip().replace("/", "_").replace("\\", "_") or "file")[:200]
+    async with as_worker(pool, tenant_id) as conn:
+        recent = await conn.fetchval(
+            "select count(*) from public.brief_files where link_id = $1 and created_at > now() - interval '1 hour'",
+            link_id,
+        )
+        if recent >= _UPLOADS_PER_HOUR:
+            raise Unprocessable("Too many uploads from this link. Try again later.", code="brief_rate_limited")
+        file_id = await conn.fetchval(
+            "insert into public.brief_files (link_id, name, content_type, size_bytes, data)"
+            " values ($1, $2, $3, $4, $5) returning id",
+            link_id,
+            name,
+            content_type,
+            len(data),
+            data,
+        )
+    log.info("brief.file_uploaded", link_id=str(link_id), content_type=content_type, size_bytes=len(data))
+    return BriefFileOut(id=file_id, name=name, content_type=content_type, size_bytes=len(data))
+
+
+async def _link_files(conn: asyncpg.Connection, link_id: UUID, file_ids: list[UUID]) -> list[tuple[str, str, bytes]]:
+    if not file_ids:
+        return []
+    rows = await conn.fetch(
+        "select name, content_type, data from public.brief_files where link_id = $1 and id = any($2::uuid[])",
+        link_id,
+        file_ids,
+    )
+    if len(rows) != len(set(file_ids)):
+        raise Unprocessable("A file is missing. Upload it again.", code="brief_file_missing")
+    return [(r["name"], r["content_type"], bytes(r["data"])) for r in rows]

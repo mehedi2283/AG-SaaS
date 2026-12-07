@@ -3,10 +3,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { api, errorMessage } from "@/lib/api";
+import { supabase } from "@/lib/supabase";
 import { useWorkspace } from "@/lib/workspace";
 
 type Link = { id: string; name: string; token_prefix: string; revoked_at: string | null; created_at: string; submissions: number };
-type Submission = { id: string; link_id: string; payload: Record<string, unknown>; created_at: string };
+type Submission = {
+  id: string;
+  link_id: string;
+  payload: Record<string, unknown>;
+  files?: { id: string; name: string; size_bytes: number }[];
+  created_at: string;
+};
 
 export function ClientLinks() {
   const { toast } = useWorkspace();
@@ -198,6 +205,34 @@ function Answer({ submission }: { submission: Submission }) {
           <dd style={{ whiteSpace: "pre-wrap" }}>{p.example}</dd>
         </>
       )}
+      {submission.files && submission.files.length > 0 && (
+        <>
+          <dt>Files</dt>
+          <dd>
+            {submission.files.map((f) => (
+              <div key={f.id}>
+                <button type="button" className="link-button" onClick={() => void download(f.id, f.name)}>
+                  {f.name}
+                </button>{" "}
+                <span className="muted small">({Math.max(1, Math.round(f.size_bytes / 1024))} KB)</span>
+              </div>
+            ))}
+          </dd>
+        </>
+      )}
     </dl>
   );
+}
+
+// The API needs the signed-in user's token, so a plain link won't do: fetch the file, then save it.
+async function download(fileId: string, name: string) {
+  const { data } = await supabase.auth.getSession();
+  const r = await fetch(`/api/v1/brief-files/${fileId}`, {
+    headers: data.session ? { authorization: `Bearer ${data.session.access_token}` } : {},
+  });
+  if (!r.ok) return window.alert("That file couldn't be downloaded. Try again.");
+  const url = URL.createObjectURL(await r.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  a.click();
+  URL.revokeObjectURL(url);
 }

@@ -47,6 +47,13 @@ server {
     proxy_read_timeout 300s;
     proxy_pass http://api:8000/v1/lead-imports;
   }
+  # Client page (/brief/<token>): file uploads up to 10 MB, and "Research online" examples can take a minute.
+  location /api/public/brief/ {
+    client_max_body_size 11m;
+    limit_req zone=api burst=20 nodelay;
+    proxy_read_timeout 180s;
+    proxy_pass http://api:8000/public/brief/;
+  }
   location /api/ {
     limit_req zone=api burst=60 nodelay;
     proxy_pass http://api:8000/;

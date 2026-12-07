@@ -51,6 +51,10 @@ export default function CampaignBriefPage() {
   const [example, setExample] = useState("");
   // What the example was written for; changing supplier, buyer or prompt means writing it again.
   const [exampleFor, setExampleFor] = useState<string | null>(null);
+  const [research, setResearch] = useState(false);
+  const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -73,7 +77,31 @@ export default function CampaignBriefPage() {
 
   const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
 
-  const current = `${supplier}|${buyer}|${prompt.trim()}`;
+  const current = `${supplier}|${buyer}|${prompt.trim()}|${research}|${files.map((f) => f.id).join(",")}`;
+
+  // Uploads each picked file straight away; the example and the saved answers refer to them by id.
+  async function addFiles(picked: FileList | null) {
+    if (!picked?.length) return;
+    setFileError(null);
+    setUploading(true);
+    try {
+      for (const file of Array.from(picked)) {
+        if (files.length >= 3) return setFileError("Up to 3 files.");
+        if (file.size > 10 * 1024 * 1024) return setFileError(`${file.name} is over 10 MB.`);
+        const r = await fetch(
+          `/api/public/brief/${encodeURIComponent(token)}/files?name=${encodeURIComponent(file.name)}`,
+          { method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" } },
+        );
+        if (!r.ok) return setFileError(r.status === 413 ? `${file.name} is too large.` : await problem(r));
+        const saved = (await r.json()) as { id: string; name: string };
+        setFiles((list) => [...list, saved]);
+      }
+    } catch {
+      setFileError("Gazi didn't respond. Check your connection and try again.");
+    } finally {
+      setUploading(false);
+    }
+  }
   const exampleReady = Boolean(example.trim()) && exampleFor === current;
 
   async function writeExample() {
@@ -91,6 +119,8 @@ export default function CampaignBriefPage() {
           supplier_id: supplier,
           buyer_id: buyer,
           prompt: prompt.trim(),
+          research,
+          file_ids: files.map((f) => f.id),
         }),
       });
       if (!r.ok) return setExampleError(await problem(r));
@@ -171,6 +201,7 @@ export default function CampaignBriefPage() {
           lead_list: pick(options.lead_lists, leadList),
           prompt: prompt.trim(),
           example: example.trim(),
+          file_ids: files.map((f) => f.id),
         }),
       });
       if (!r.ok) return setError(await problem(r));
@@ -445,6 +476,50 @@ export default function CampaignBriefPage() {
         </div>
 
         <div className="field">
+          <label htmlFor="b-files">Attachments</label>
+          {files.length > 0 && (
+            <ul className="chips" aria-label="Attached files">
+              {files.map((f) => (
+                <li key={f.id} className="chip">
+                  {f.name}
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => setFiles((list) => list.filter((x) => x.id !== f.id))}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <input
+            id="b-files"
+            type="file"
+            accept="application/pdf,image/png,image/jpeg"
+            multiple
+            disabled={uploading || files.length >= 3}
+            onChange={(e) => {
+              void addFiles(e.target.files);
+              e.target.value = "";
+            }}
+            aria-describedby="b-files-hint"
+          />
+          {fileError ? (
+            <span id="b-files-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
+              {fileError}
+            </span>
+          ) : (
+            <span id="b-files-hint" className="hint">
+              {uploading
+                ? "Uploading…"
+                : "Optional. A catalogue, price list or company profile (PDF, PNG or JPEG; up to 3, 10 MB each). Gazi reads them when writing, and they're saved with your answers."}
+            </span>
+          )}
+        </div>
+
+        <div className="field">
           <div
             style={{
               display: "flex",
@@ -454,13 +529,23 @@ export default function CampaignBriefPage() {
             }}
           >
             <label htmlFor="b-example">Example</label>
+            <label className="check" style={{ marginLeft: "auto" }}>
+              <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
+              <span>Research online</span>
+            </label>
             <button
               className="btn"
               type="button"
               disabled={writing || !supplier || !buyer || !prompt.trim()}
               onClick={() => void writeExample()}
             >
-              {writing ? "Writing…" : example ? "Write again" : "Write example"}
+              {writing
+                ? research
+                  ? "Researching and writing…"
+                  : "Writing…"
+                : example
+                  ? "Write again"
+                  : "Write example"}
             </button>
           </div>
           <textarea
@@ -483,8 +568,10 @@ export default function CampaignBriefPage() {
           ) : (
             <span id="b-example-hint" className="hint">
               Choose a supplier and a buyer and write the prompt, then Gazi
-              writes an example email from their HubSpot details. Edit it until
-              it reads right; Gazi matches it when writing the campaign.
+              writes an example email from their HubSpot details and your
+              attachments. Tick Research online to let Gazi also look things up
+              on the web (slower, up to a minute). Edit it until it reads right;
+              Gazi matches it when writing the campaign.
             </span>
           )}
         </div>
@@ -505,7 +592,7 @@ export default function CampaignBriefPage() {
           {!exampleReady && (
             <p className="hint" style={{ marginTop: 8 }}>
               {example.trim()
-                ? "The supplier, buyer or prompt changed. Write the example again and check it before saving."
+                ? "The supplier, buyer, prompt, files or research setting changed. Write the example again and check it before saving."
                 : "Write the example and check it first. Nothing is saved until you do."}
             </p>
           )}

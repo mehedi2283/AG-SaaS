@@ -11,8 +11,10 @@ Errors are classified: 429/5xx/timeouts retry later (arq.Retry); other 4xx are p
 
 from __future__ import annotations
 
+import base64
 import json
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, TypeVar
@@ -39,6 +41,8 @@ T = TypeVar("T", bound=BaseModel)
 
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
+# Responses API: used only when a call needs web search or reads attached files (chat completions can do neither).
+OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 OPENAI_KEY_AAD = b"platform:openai_api_key"
 _KEY_TTL = 60.0  # seconds; a key changed in /admin reaches every worker within a minute
 # Estimated USD per 1M tokens (input, output), for usage_logs.cost_usd_est. Update from OpenAI's price list.
@@ -98,6 +102,8 @@ class LlmClient:
         ref_table: str,
         ref_id: UUID | None,
         job_id: str | None,
+        web_search: bool = False,
+        files: Sequence[tuple[str, str, bytes]] = (),  # (name, content type, bytes): PDFs and PNG/JPEG images
     ) -> LlmResult:
         # Short transactions only: no DB transaction stays open during the (slow) model call, and the usage row is
         # committed even if the caller's own work fails afterwards.
@@ -111,21 +117,39 @@ class LlmClient:
         if key is None:
             raise JobFailed("llm_not_configured", "no OpenAI key: set one in /admin or GAZI_OPENAI_API_KEY")
 
-        body: dict[str, Any] = {
-            "model": model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": output.__name__, "schema": strict_schema(output), "strict": True},
-            },
-        }
+        responses_api = web_search or bool(files)
+        url = OPENAI_RESPONSES_URL if responses_api else OPENAI_URL
+        schema = {"name": output.__name__, "schema": strict_schema(output), "strict": True}
+        body: dict[str, Any]
+        if responses_api:
+            content: list[dict[str, str]] = [{"type": "input_text", "text": user}]
+            for name, content_type, data_bytes in files:
+                encoded = f"data:{content_type};base64,{base64.b64encode(data_bytes).decode()}"
+                if content_type == "application/pdf":
+                    content.append({"type": "input_file", "filename": name, "file_data": encoded})
+                else:
+                    content.append({"type": "input_image", "image_url": encoded})
+            body = {
+                "model": model,
+                "instructions": system,
+                "input": [{"role": "user", "content": content}],
+                "text": {"format": {"type": "json_schema", **schema}},
+            }
+            if web_search:
+                body["tools"] = [{"type": "web_search"}]
+        else:
+            body = {
+                "model": model,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "response_format": {"type": "json_schema", "json_schema": schema},
+            }
         if not model.startswith(("gpt-5", "o")):  # reasoning models only accept their default temperature
             body["temperature"] = temperature
 
         async with self._limits.slot(tenant_id, "openai"):
             try:
                 response = await self._http.post(
-                    OPENAI_URL,
+                    url,
                     json=body,
                     headers={"Authorization": f"Bearer {key}"},
                     timeout=httpx.Timeout(120, connect=10),
@@ -147,17 +171,27 @@ class LlmClient:
 
         data = response.json()
         usage = data.get("usage") or {}
-        prompt_tokens = int(usage.get("prompt_tokens") or 0)
-        completion_tokens = int(usage.get("completion_tokens") or 0)
+        # shortcut: web search calls are billed per search on top of tokens; cost_usd_est counts tokens only.
+        prompt_tokens = int(usage.get("input_tokens" if responses_api else "prompt_tokens") or 0)
+        completion_tokens = int(usage.get("output_tokens" if responses_api else "completion_tokens") or 0)
         async with as_worker(pool, tenant_id) as conn:
             await self._log_usage(
                 conn, data.get("model") or model, prompt_tokens, completion_tokens, ref_table, ref_id, job_id
             )
 
         try:
-            content = data["choices"][0]["message"]["content"]
-            parsed = output.model_validate(json.loads(content))
-        except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
+            if responses_api:  # the answer is the output_text part of the "message" item (search calls come first)
+                answer = next(
+                    part["text"]
+                    for item in data["output"]
+                    if item.get("type") == "message"
+                    for part in item.get("content", [])
+                    if part.get("type") == "output_text"
+                )
+            else:
+                answer = data["choices"][0]["message"]["content"]
+            parsed = output.model_validate(json.loads(answer))
+        except (KeyError, IndexError, TypeError, ValueError, ValidationError, StopIteration) as exc:
             log.warning("llm.bad_output", model=model, error_code="llm_bad_output")
             raise JobFailed("llm_bad_output", type(exc).__name__) from exc
         return LlmResult(parsed, data.get("model") or model, prompt_tokens, completion_tokens)

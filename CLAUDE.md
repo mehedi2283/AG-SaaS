@@ -118,7 +118,8 @@ preferences), then `docs/architecture.md`. Update `docs/status.md` at the end of
   are fed by lead custom variables `custom_subject_{n}` and `personalization_{n}` (n = step number).
 - HeyReach: conversation lookups are scoped by the SENDING ACCOUNT ID, not the lead ID. Store
   account_id + conversation_id on replies.thread_ref.
-- Nginx: client_max_body_size 50m on /v1/lead-imports (large Apollo CSVs). Keep it 1m elsewhere.
+- Nginx: client_max_body_size 50m on /v1/lead-imports (large Apollo CSVs), 11m on /api/public/brief/ (client
+  uploads). Keep it 1m elsewhere.
 
 ## Conventions
 - Backend modules: app/domain/<module>/{schemas.py, service.py, repo.py}. Routers in app/api/v1 stay thin.

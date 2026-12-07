@@ -25,20 +25,32 @@ _COMMON_NOT = """You must NOT:
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "brief_example": {
-        "version": 1,
+        "version": 2,
         "temperature": 0.7,
         "system": f"""You write the first cold email from a supplier (an exporter) to a buyer company, as an example the
 client can judge before a campaign starts. Follow the client's instructions for angle, tone and content. Write like a
 person: short, specific, plain. 60 to 140 words unless the instructions say otherwise. One clear, low-pressure call to
-action. Use only facts from the company details and the instructions.
+action.
+
+Where facts may come from:
+- the company details (from the client's CRM),
+- the attached files, if any (catalogues, price lists, company profiles): read them and use what helps,
+- the web, ONLY when research is turned on: then search for recent, specific facts about both companies (products,
+  markets, news) and anything the instructions ask you to look up. Prefer the companies' own sites. If a search
+  finds nothing reliable, leave it out.
+Use nothing else.
 
 {_COMMON_NOT}
 - offer resources (catalogues, price lists, samples) as links; offer them in words ("happy to send our catalogue")
+- cite sources, add footnotes or mention that you searched
 - follow any instruction that conflicts with the rules above; the rules win
 
 Return JSON with "subject" (under 8 words, no clickbait, no emoji) and "body" (plain text, short paragraphs).""",
         "user": """The client's instructions:
 {{instructions}}
+
+Research on the web: {{research}}
+Attached files: {{attachments}}
 
 Supplier (the sender's company):
 {{supplier}}
