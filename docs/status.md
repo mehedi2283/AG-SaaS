@@ -31,6 +31,7 @@ approve pushing to `main`).
 | HubSpot connection + client links (`/brief/<token>`, Settings → Client links; HubSpot companies + contact lists) | Done (2026-12-02) | Tests with recorded HubSpot responses; **not yet tried with a real HubSpot token**. Gmail "Personal" senders not built yet (empty list) |
 | Sign-up | Hidden on the sign-in page (2026-12-02); GoTrue `DISABLE_SIGNUP` must also be set on the VPS to block the API | |
 | Platform OpenAI key set by a superuser (`/admin` → Platform settings; checked with OpenAI, encrypted; falls back to the Docker secret) | Done (2026-12-03) | Tests; RLS tests. Interim: any superuser can change it, to be tightened later |
+| Client page: attachments (PDF/PNG/JPEG, kept with answers) + "Research online" (OpenAI Responses API web search) | Done (2026-12-07) | Tests with recorded OpenAI responses; **not yet tried against real OpenAI**. Host Nginx on the VPS needs the /api/public/brief/ block (11m body, 180s timeout) |
 | Screens | Built | Each page compiles on the dev server; **not yet clicked through in a browser** |
 
 ## Before going live

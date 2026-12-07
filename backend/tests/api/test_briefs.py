@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.crypto import Crypto
@@ -21,6 +23,8 @@ from tests.rls.conftest import Seed
 pytestmark = pytest.mark.anyio
 
 HUBSPOT_CALLS: list[httpx.Request] = []
+OPENAI_BODIES: list[dict[str, Any]] = []
+PDF = b"%PDF-1.4 catalogue"
 
 
 def _hubspot(request: httpx.Request) -> httpx.Response:
@@ -33,6 +37,20 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
                     {"id": "2", "properties": {"name": "jindal Home"}},
                     {"id": "1", "properties": {"name": "Foodco"}},
                 ]
+            },
+        )
+    if request.url.path == "/v1/responses":
+        OPENAI_BODIES.append(json.loads(request.content))
+        answer = {"subject": "Organic spices", "body": "Hello, we export organic spices. Could I send our catalogue?"}
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-5.5",
+                "output": [
+                    {"type": "web_search_call", "status": "completed"},
+                    {"type": "message", "content": [{"type": "output_text", "text": json.dumps(answer)}]},
+                ],
+                "usage": {"input_tokens": 1200, "output_tokens": 80},
             },
         )
     if request.url.path.startswith("/crm/v3/objects/companies/"):
@@ -83,6 +101,7 @@ async def bapi(settings: Settings, crypto: Crypto, dsn: str) -> AsyncIterator[Ha
     service._options_cache.clear()
     service._accounts_cache.clear()
     HUBSPOT_CALLS.clear()
+    OPENAI_BODIES.clear()
     pool = await create_pool(settings.database_url.get_secret_value(), max_size=4)
     queue = FakeQueue()
     async with httpx.AsyncClient(transport=httpx.MockTransport(_hubspot)) as http:
@@ -226,7 +245,7 @@ async def test_example_is_written_from_both_companies_and_the_prompt(bapi: Harne
     body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Mention our organic range."}
     r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 1
+    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 2
     assert len(llm.calls) == 2 and "broke these rules" in llm.calls[1]["user"]
     user = llm.calls[0]["user"]
     assert "Mention our organic range." in user and "name: Jindal Home" in user
@@ -242,3 +261,80 @@ async def test_example_needs_the_model_and_hubspot(bapi: Harness, seed: Seed) ->
     assert (await bapi.client.post(url, json=body)).json()["error_code"] == "llm_unavailable"
     bapi.app.state.llm = FakeLlm()  # type: ignore[attr-defined]
     assert (await bapi.client.post(url, json=body)).json()["error_code"] == "hubspot_not_connected"
+
+
+async def _link(h: Harness, seed: Seed) -> tuple[dict[str, str], str]:
+    headers = await _workspace(h, seed, hubspot=True)
+    link = (await h.client.post("/v1/brief-links", json={"name": "Client"}, headers=headers)).json()
+    return headers, link["url_path"].removeprefix("/brief/")
+
+
+async def test_uploads_are_checked_and_kept_with_the_answer(bapi: Harness, seed: Seed) -> None:
+    headers, token = await _link(bapi, seed)
+    up = f"/public/brief/{token}/files"
+    r = await bapi.client.post(up, params={"name": "notes.exe"}, content=b"MZ\x90 not a pdf")
+    assert r.status_code == 422 and r.json()["error_code"] == "brief_file_type"
+    r = await bapi.client.post(up, params={"name": "big.pdf"}, content=b"%PDF" + b"x" * (10 * 1024 * 1024))
+    assert r.status_code == 422 and r.json()["error_code"] == "brief_file_too_large"
+    r = await bapi.client.post(up, params={"name": "../Catalogue.pdf"}, content=PDF)
+    assert r.status_code == 201, r.text
+    file = r.json()
+    assert file["content_type"] == "application/pdf" and file["name"] == ".._Catalogue.pdf"
+
+    # The example reads it...
+    llm = FakeLlm(("Spice", "Hello, we make spice blends. Could I send our catalogue?"))
+    bapi.app.state.llm = llm  # type: ignore[attr-defined]
+    body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Use the catalogue.", "file_ids": [file["id"]]}
+    assert (await bapi.client.post(f"/public/brief/{token}/example", json=body)).status_code == 200
+    assert llm.calls[0]["files"] == [(".._Catalogue.pdf", "application/pdf", PDF)]
+    assert "Attached files: .._Catalogue.pdf" in llm.calls[0]["user"] and llm.calls[0]["web_search"] is False
+
+    # ...and is saved with the answer, downloadable by the workspace.
+    assert (
+        await bapi.client.post(f"/public/brief/{token}", json=_brief(sender="personal", file_ids=[file["id"]]))
+    ).status_code == 201
+    sub = (await bapi.client.get("/v1/brief-submissions", headers=headers)).json()[0]
+    assert [f["name"] for f in sub["files"]] == [".._Catalogue.pdf"]
+    r = await bapi.client.get(f"/v1/brief-files/{file['id']}", headers=headers)
+    assert r.status_code == 200 and r.content == PDF and "attachment" in r.headers["content-disposition"]
+    other = auth(seed.a.users["owner"], seed.a.id, "owner")  # another workspace sees nothing
+    assert (await bapi.client.get(f"/v1/brief-files/{file['id']}", headers=other)).status_code == 404
+
+    # A file can't be reused for a second answer or borrowed by another link.
+    r = await bapi.client.post(f"/public/brief/{token}", json=_brief(sender="personal", file_ids=[file["id"]]))
+    assert r.status_code == 422 and r.json()["error_code"] == "brief_file_missing"
+
+
+async def test_research_and_files_go_to_openai_responses(
+    bapi: Harness, seed: Seed, settings: Settings, crypto: Crypto
+) -> None:
+    from app.llm.client import LlmClient
+    from app.workers.limits import RateLimiter
+    from tests.api.test_generation import FakeRedis
+
+    _, token = await _link(bapi, seed)
+    file = (await bapi.client.post(f"/public/brief/{token}/files", params={"name": "c.pdf"}, content=PDF)).json()
+    png = b"\x89PNG\r\n logo"
+    image = (await bapi.client.post(f"/public/brief/{token}/files", params={"name": "l.png"}, content=png)).json()
+    http = bapi.app.state.http  # type: ignore[attr-defined]
+    local = settings.model_copy(update={"openai_api_key": SecretStr("sk-test")})
+    bapi.app.state.llm = LlmClient(http, local, RateLimiter(FakeRedis()), crypto)  # type: ignore[attr-defined]
+
+    body = {
+        "supplier_id": "2",
+        "buyer_id": "1",
+        "prompt": "Research their new stores.",
+        "research": True,
+        "file_ids": [file["id"], image["id"]],
+    }
+    r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 2
+    sent = OPENAI_BODIES[0]
+    assert sent["tools"] == [{"type": "web_search"}] and sent["text"]["format"]["type"] == "json_schema"
+    parts = sent["input"][0]["content"]
+    assert parts[0]["type"] == "input_text" and "Research on the web: yes" in parts[0]["text"]
+    kinds = {p["type"]: p for p in parts[1:]}
+    assert kinds["input_file"]["filename"] == "c.pdf"
+    assert kinds["input_file"]["file_data"].startswith("data:application/pdf;base64,")
+    assert kinds["input_image"]["image_url"].startswith("data:image/png;base64,")

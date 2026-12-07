@@ -7,6 +7,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 _EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+MAX_FILES = 3  # per answer
+MAX_FILE_BYTES = 10 * 1024 * 1024
 
 
 class BriefLinkIn(BaseModel):
@@ -52,7 +54,10 @@ class BriefIn(BaseModel):
     buyer: Choice
     lead_list: Choice
     prompt: str = Field(min_length=1, max_length=5000)
-    example: str = Field(min_length=1, max_length=10000)  # written with "Write example" and checked by the client
+    example: str = Field(min_length=1, max_length=10000)
+    file_ids: list[UUID] = Field(
+        default_factory=list, max_length=MAX_FILES
+    )  # written with "Write example" and checked by the client
 
 
 class InstantlyAccountIn(BaseModel):
@@ -70,6 +75,8 @@ class ExampleIn(BaseModel):
     supplier_id: str = Field(min_length=1, max_length=40)
     buyer_id: str = Field(min_length=1, max_length=40)
     prompt: str = Field(min_length=1, max_length=5000)
+    research: bool = False  # let the model search the web as well as use HubSpot
+    file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
 
 
 class ExampleOut(BaseModel):
@@ -78,8 +85,16 @@ class ExampleOut(BaseModel):
     prompt_version: int
 
 
+class BriefFileOut(BaseModel):
+    id: UUID
+    name: str
+    content_type: str
+    size_bytes: int
+
+
 class BriefSubmissionOut(BaseModel):
     id: UUID
     link_id: UUID
     payload: dict[str, Any]
+    files: list[BriefFileOut]
     created_at: datetime

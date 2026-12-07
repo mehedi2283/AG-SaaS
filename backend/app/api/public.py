@@ -8,8 +8,11 @@ from fastapi import APIRouter, Depends, Request, status
 
 from app.api.deps import get_crypto, get_pool
 from app.core.crypto import Crypto
+from app.core.errors import Unprocessable
 from app.domain.briefs import service
 from app.domain.briefs.schemas import (
+    MAX_FILE_BYTES,
+    BriefFileOut,
     BriefIn,
     BriefOptions,
     ExampleIn,
@@ -76,3 +79,13 @@ async def write_example(
     llm: LlmClient | None = Depends(get_llm),
 ) -> ExampleOut:
     return await service.example(pool, crypto, http, llm, request.app.state.settings, token, body)
+
+
+@router.post("/brief/{token}/files", status_code=status.HTTP_201_CREATED)
+async def upload_file(
+    token: str, request: Request, name: str = "file", pool: asyncpg.Pool = Depends(get_pool)
+) -> BriefFileOut:
+    """Raw file body (like CSV imports), name in the query. PDF, PNG or JPEG, under 10 MB."""
+    if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES:
+        raise Unprocessable("Files must be under 10 MB.", code="brief_file_too_large")
+    return await service.upload_file(pool, token, name, await request.body())

@@ -303,4 +303,9 @@ def _seed_tenant(conn: psycopg.Connection, slug: str) -> TenantSeed:
         "insert into public.brief_submissions (tenant_id, link_id, payload) values (%s, %s, '{}') returning id",
         [tid, t.rows["brief_links"]],
     )
+    t.rows["brief_files"] = ins(
+        "insert into public.brief_files (tenant_id, link_id, submission_id, name, content_type, size_bytes, data)"
+        " values (%s, %s, %s, 'catalogue.pdf', 'application/pdf', 4, '\\x25504446') returning id",
+        [tid, t.rows["brief_links"], t.rows["brief_submissions"]],
+    )
     return t

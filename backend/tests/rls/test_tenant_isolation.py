@@ -34,6 +34,7 @@ READ_ROLE = {
     "billing_events": "admin",
     "brief_links": "admin",
     "brief_submissions": "viewer",
+    "brief_files": "viewer",
 }
 
 # A column each table lets `authenticated` UPDATE (used for no-op cross-tenant update attempts).
@@ -844,3 +845,13 @@ def test_workers_read_the_ciphertext_through_the_function(conn: psycopg.Connecti
         assert row is not None and bytes(row[0]) == b"\x02"
     finally:
         conn.execute("rollback")
+
+
+def test_a_worker_cannot_attach_a_file_to_another_workspaces_link(conn: psycopg.Connection, seed: Seed) -> None:
+    with as_worker(conn, seed.a.id) as c:
+        with pytest.raises(errors.ForeignKeyViolation):  # tenant comes from the context, link from tenant B
+            c.execute(
+                "insert into public.brief_files (link_id, name, content_type, size_bytes, data)"
+                " values (%s, 'x.pdf', 'application/pdf', 1, '\\x25')",
+                [seed.b.rows["brief_links"]],
+            )
