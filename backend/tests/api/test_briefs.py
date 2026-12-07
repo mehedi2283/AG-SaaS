@@ -15,7 +15,7 @@ from app.core.config import Settings
 from app.core.crypto import Crypto
 from app.db.pool import create_pool
 from app.domain.briefs import service
-from app.llm.outputs import EmailStep
+from app.llm.outputs import BriefExample, Finding
 from app.main import create_app
 from tests.api.conftest import FakeAuthAdmin, FakeQueue, Harness, auth, unique_slug
 from tests.rls.conftest import Seed
@@ -41,7 +41,11 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
         )
     if request.url.path == "/v1/responses":
         OPENAI_BODIES.append(json.loads(request.content))
-        answer = {"subject": "Organic spices", "body": "Hello, we export organic spices. Could I send our catalogue?"}
+        answer = {
+            "subject": "Organic spices",
+            "body": "Hello, we export organic spices. Could I send our catalogue?",
+            "findings": [{"fact": "Foodco sells organic food in the UK.", "source": "https://foodco.example/about"}],
+        }
         return httpx.Response(
             200,
             json={
@@ -93,7 +97,8 @@ class FakeLlm:
     async def complete(self, pool: Any, tenant_id: Any, **kw: Any) -> Any:
         self.calls.append(kw)
         subject, body = self.drafts.pop(0)
-        return type("R", (), {"output": EmailStep(subject=subject, body=body)})()
+        findings = [Finding(fact="Foodco opened 12 stores in 2026.", source="https://foodco.example/news")]
+        return type("R", (), {"output": BriefExample(subject=subject, body=body, findings=findings)})()
 
 
 @pytest.fixture
@@ -245,7 +250,10 @@ async def test_example_is_written_from_both_companies_and_the_prompt(bapi: Harne
     body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Mention our organic range."}
     r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 2
+    assert r.json()["findings"] == [
+        {"fact": "Foodco opened 12 stores in 2026.", "source": "https://foodco.example/news"}
+    ]
+    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 3
     assert len(llm.calls) == 2 and "broke these rules" in llm.calls[1]["user"]
     user = llm.calls[0]["user"]
     assert "Mention our organic range." in user and "name: Jindal Home" in user
@@ -329,7 +337,9 @@ async def test_research_and_files_go_to_openai_responses(
     }
     r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 2
+    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 3
+    assert r.json()["findings"][0]["source"] == "https://foodco.example/about"
+    assert "findings" in sent_schema(OPENAI_BODIES[0])
     sent = OPENAI_BODIES[0]
     assert sent["tools"] == [{"type": "web_search"}] and sent["text"]["format"]["type"] == "json_schema"
     parts = sent["input"][0]["content"]
@@ -338,3 +348,8 @@ async def test_research_and_files_go_to_openai_responses(
     assert kinds["input_file"]["filename"] == "c.pdf"
     assert kinds["input_file"]["file_data"].startswith("data:application/pdf;base64,")
     assert kinds["input_image"]["image_url"].startswith("data:image/png;base64,")
+
+
+def sent_schema(body: dict[str, Any]) -> dict[str, Any]:
+    schema: dict[str, Any] = body["text"]["format"]["schema"]["properties"]
+    return schema

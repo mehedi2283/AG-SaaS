@@ -52,6 +52,7 @@ export default function CampaignBriefPage() {
   // What the example was written for; changing supplier, buyer or prompt means writing it again.
   const [exampleFor, setExampleFor] = useState<string | null>(null);
   const [research, setResearch] = useState(false);
+  const [findings, setFindings] = useState<{ fact: string; source: string }[]>([]);
   const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -124,8 +125,13 @@ export default function CampaignBriefPage() {
         }),
       });
       if (!r.ok) return setExampleError(await problem(r));
-      const draft = (await r.json()) as { subject: string; body: string };
+      const draft = (await r.json()) as {
+        subject: string;
+        body: string;
+        findings: { fact: string; source: string }[];
+      };
       setExample(`Subject: ${draft.subject}\n\n${draft.body}`);
+      setFindings(draft.findings);
       setExampleFor(current);
     } catch {
       setExampleError(
@@ -265,341 +271,340 @@ export default function CampaignBriefPage() {
   }
 
   return (
-    <main className="page" style={{ maxWidth: 640, margin: "0 auto" }}>
-      <div className="wordmark" style={{ padding: 0 }}>
-        Gazi
-      </div>
-      <header className="page-head" style={{ marginTop: 40, marginBottom: 8 }}>
+    <div className="brief-page">
+      <header className="brief-top">
+        <div className="wordmark" style={{ padding: 0 }}>
+          Gazi
+        </div>
+        <span className="muted small">Campaign setup for {options.workspace}</span>
+      </header>
+
+      <main className="brief">
         <div>
           <h1 className="title">Set up your campaign</h1>
           <p className="lede">
-            For {options.workspace}: who sends the emails, who they go to, and
-            how Gazi should write them.
+            Tell Gazi who sends the emails, who they go to and how to write them. Then write an example on the right,
+            check it, and save.
           </p>
         </div>
-      </header>
-      {!options.hubspot_connected && (
-        <p className="notice notice-plain">
-          Suppliers, buyers and lead lists come from HubSpot, which isn&apos;t
-          connected yet. Ask the person who sent you this link to connect it,
-          then reload.
-        </p>
-      )}
+        {!options.hubspot_connected && (
+          <p className="notice notice-plain" style={{ marginTop: 20 }}>
+            Suppliers, buyers and lead lists come from HubSpot, which isn&apos;t connected yet. Ask the person who sent
+            you this link to connect it, then reload.
+          </p>
+        )}
 
-      <form className="form" onSubmit={submit} noValidate>
-        <fieldset className="field">
-          <legend>Email sender</legend>
-          <div className="choice-row">
-            <label className="choice">
-              <input
-                type="radio"
-                name="sender"
-                checked={sender === "instantly"}
-                onChange={() => setSender("instantly")}
-              />
-              <span>
-                <span className="row-name">Instantly</span>
-                <span className="row-desc">
-                  A mailbox connected in Instantly
-                </span>
-              </span>
-            </label>
-            <label className="choice">
-              <input
-                type="radio"
-                name="sender"
-                checked={sender === "personal"}
-                onChange={() => setSender("personal")}
-              />
-              <span>
-                <span className="row-name">Personal</span>
-                <span className="row-desc">
-                  One of your connected Gmail accounts
-                </span>
-              </span>
-            </label>
-          </div>
-        </fieldset>
+        <form className="brief-grid" onSubmit={submit} noValidate>
+          <div className="brief-main">
+            <section className="brief-card" aria-labelledby="s-sender">
+              <h2 className="brief-step" id="s-sender">
+                <span className="n" aria-hidden="true">1</span>Sender
+              </h2>
+              <fieldset className="field">
+                <legend className="sr-only">Email sender</legend>
+                <div className="choice-row">
+                  <label className="choice">
+                    <input
+                      type="radio"
+                      name="sender"
+                      checked={sender === "instantly"}
+                      onChange={() => setSender("instantly")}
+                    />
+                    <span>
+                      <span className="row-name">Instantly</span>
+                      <span className="row-desc">A mailbox connected in Instantly</span>
+                    </span>
+                  </label>
+                  <label className="choice">
+                    <input
+                      type="radio"
+                      name="sender"
+                      checked={sender === "personal"}
+                      onChange={() => setSender("personal")}
+                    />
+                    <span>
+                      <span className="row-name">Personal</span>
+                      <span className="row-desc">One of your connected Gmail accounts</span>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
 
-        {sender === "instantly" ? (
-          <div className="field">
-            <label htmlFor="b-instantly">Instantly email accounts</label>
-            {mailboxes.length > 0 && (
-              <ul className="chips" aria-label="Added email accounts">
-                {mailboxes.map((m) => (
-                  <li key={m.email} className="chip">
-                    {m.email}
-                    {!m.active && (
-                      <span className="muted"> (not active in Instantly)</span>
-                    )}
+              {sender === "instantly" ? (
+                <div className="field">
+                  <label htmlFor="b-instantly">Instantly email accounts</label>
+                  {mailboxes.length > 0 && (
+                    <ul className="chips" aria-label="Added email accounts">
+                      {mailboxes.map((m) => (
+                        <li key={m.email} className="chip">
+                          {m.email}
+                          {!m.active && <span className="muted"> (not active in Instantly)</span>}
+                          <button
+                            type="button"
+                            className="link-button"
+                            aria-label={`Remove ${m.email}`}
+                            onClick={() => setMailboxes((list) => list.filter((x) => x.email !== m.email))}
+                          >
+                            ×
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      id="b-instantly"
+                      className="input"
+                      type="email"
+                      list="b-instantly-list"
+                      autoComplete="off"
+                      placeholder="name@yourcompany.com"
+                      value={instantlyAccount}
+                      onChange={(e) => {
+                        setInstantlyAccount(e.target.value);
+                        setMailboxError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault(); // Enter adds the address instead of submitting the form
+                          void addMailbox();
+                        }
+                      }}
+                      aria-invalid={mailboxError ? true : undefined}
+                      aria-describedby="b-instantly-hint"
+                    />
                     <button
+                      className="btn"
                       type="button"
-                      className="link-button"
-                      aria-label={`Remove ${m.email}`}
-                      onClick={() =>
-                        setMailboxes((list) =>
-                          list.filter((x) => x.email !== m.email),
-                        )
-                      }
+                      disabled={checking || !instantlyAccount.trim()}
+                      onClick={() => void addMailbox()}
                     >
-                      ×
+                      {checking ? "Checking…" : "Add"}
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                id="b-instantly"
-                className="input"
-                type="email"
-                list="b-instantly-list"
-                autoComplete="off"
-                placeholder="name@yourcompany.com"
-                value={instantlyAccount}
-                onChange={(e) => {
-                  setInstantlyAccount(e.target.value);
-                  setMailboxError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault(); // Enter adds the address instead of submitting the form
-                    void addMailbox();
-                  }
-                }}
-                aria-invalid={mailboxError ? true : undefined}
-                aria-describedby="b-instantly-hint"
-              />
+                  </div>
+                  <datalist id="b-instantly-list">
+                    {options.instantly_accounts.map((a) => (
+                      <option key={a} value={a} />
+                    ))}
+                  </datalist>
+                  {mailboxError ? (
+                    <span id="b-instantly-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
+                      {mailboxError}
+                    </span>
+                  ) : (
+                    <span id="b-instantly-hint" className="hint">
+                      Type a sending mailbox and press Enter. Gazi checks it exists in Instantly. Add as many as you
+                      like.
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="field">
+                  <label htmlFor="b-gmail">Gmail account</label>
+                  <select id="b-gmail" className="input select" value={gmail} onChange={(e) => setGmail(e.target.value)}>
+                    <option value="">
+                      {options.gmail_accounts.length ? "Choose an account" : "No Gmail accounts connected yet"}
+                    </option>
+                    {options.gmail_accounts.map((a) => (
+                      <option key={a}>{a}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="field">
+                <label htmlFor="b-cc">Cc</label>
+                <input
+                  id="b-cc"
+                  className="input"
+                  type="email"
+                  placeholder="sales@yourcompany.com"
+                  value={cc}
+                  onChange={(e) => setCc(e.target.value)}
+                />
+                <span className="hint">Optional. Copied on every email in the campaign.</span>
+              </div>
+            </section>
+
+            <section className="brief-card" aria-labelledby="s-who">
+              <h2 className="brief-step" id="s-who">
+                <span className="n" aria-hidden="true">2</span>Who it&apos;s from and to
+              </h2>
+              <div className="field-row">
+                <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.companies} />
+                <Pick id="b-buyer" label="Buyer" value={buyer} onChange={setBuyer} options={options.companies} />
+                <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
+              </div>
+            </section>
+
+            <section className="brief-card" aria-labelledby="s-how">
+              <h2 className="brief-step" id="s-how">
+                <span className="n" aria-hidden="true">3</span>How Gazi should write
+              </h2>
+              <div className="field">
+                <label htmlFor="b-prompt">Prompt</label>
+                <textarea
+                  id="b-prompt"
+                  className="input textarea"
+                  rows={9}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                />
+                <span className="hint">The angle, the tone, what to mention and what to avoid.</span>
+              </div>
+
+              <div className="field">
+                <label htmlFor="b-files">Attachments</label>
+                {files.length > 0 && (
+                  <ul className="chips" aria-label="Attached files">
+                    {files.map((f) => (
+                      <li key={f.id} className="chip">
+                        {f.name}
+                        <button
+                          type="button"
+                          className="link-button"
+                          aria-label={`Remove ${f.name}`}
+                          onClick={() => setFiles((list) => list.filter((x) => x.id !== f.id))}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <input
+                  id="b-files"
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg"
+                  multiple
+                  disabled={uploading || files.length >= 3}
+                  onChange={(e) => {
+                    void addFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                  aria-describedby="b-files-hint"
+                />
+                {fileError ? (
+                  <span id="b-files-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
+                    {fileError}
+                  </span>
+                ) : (
+                  <span id="b-files-hint" className="hint">
+                    {uploading
+                      ? "Uploading…"
+                      : "Optional. Catalogue, price list or company profile: PDF, PNG or JPEG, up to 3 files, 10 MB each. Saved with your answers."}
+                  </span>
+                )}
+              </div>
+            </section>
+          </div>
+
+          <aside className="brief-side" aria-label="Example email">
+            <section className="brief-card" aria-labelledby="s-example">
+              <div className="brief-side-head">
+                <h2 className="brief-step" id="s-example">
+                  <span className="n" aria-hidden="true">4</span>Example email
+                </h2>
+                <label className="check">
+                  <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
+                  <span>Research online</span>
+                </label>
+              </div>
               <button
-                className="btn"
+                className="btn btn-block"
                 type="button"
-                disabled={checking || !instantlyAccount.trim()}
-                onClick={() => void addMailbox()}
+                disabled={writing || !supplier || !buyer || !prompt.trim()}
+                onClick={() => void writeExample()}
               >
-                {checking ? "Checking…" : "Add"}
+                {writing
+                  ? research
+                    ? "Researching and writing… (up to a minute)"
+                    : "Writing…"
+                  : example
+                    ? "Write again"
+                    : "Write example"}
               </button>
-            </div>
-            <datalist id="b-instantly-list">
-              {options.instantly_accounts.map((a) => (
-                <option key={a} value={a} />
-              ))}
-            </datalist>
-            {mailboxError ? (
-              <span
-                id="b-instantly-hint"
-                className="hint"
-                role="alert"
-                style={{ color: "var(--danger)" }}
-              >
-                {mailboxError}
-              </span>
-            ) : (
-              <span id="b-instantly-hint" className="hint">
-                Type a sending mailbox and press Enter. Gazi checks it exists in
-                Instantly. Add as many as you like.
-              </span>
+              <label htmlFor="b-example" className="sr-only">
+                Example email
+              </label>
+              <textarea
+                id="b-example"
+                className="input textarea"
+                rows={14}
+                value={example}
+                placeholder="Choose a supplier and a buyer and write the prompt, then click Write example. The email appears here for you to read and edit."
+                onChange={(e) => setExample(e.target.value)}
+                aria-describedby="b-example-hint"
+              />
+              {exampleError ? (
+                <span id="b-example-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
+                  {exampleError}
+                </span>
+              ) : (
+                <span id="b-example-hint" className="hint">
+                  Uses the HubSpot details and your attachments; tick Research online to search the web too. Edit until
+                  it reads right: Gazi matches it when writing the campaign.
+                </span>
+              )}
+            </section>
+
+            {findings.length > 0 && (
+              <section className="brief-card" aria-labelledby="s-findings">
+                <h2 className="section-title" id="s-findings" style={{ fontSize: "var(--t-15)" }}>
+                  What Gazi used
+                </h2>
+                <ul className="findings">
+                  {findings.map((f, i) => (
+                    <li key={i}>
+                      <span>{f.fact}</span>
+                      <Source value={f.source} />
+                    </li>
+                  ))}
+                </ul>
+                <span className="hint">Check these before saving. Facts from the web can be out of date.</span>
+              </section>
             )}
-          </div>
-        ) : (
-          <div className="field">
-            <label htmlFor="b-gmail">Gmail account</label>
-            <select
-              id="b-gmail"
-              className="input select"
-              value={gmail}
-              onChange={(e) => setGmail(e.target.value)}
-            >
-              <option value="">
-                {options.gmail_accounts.length
-                  ? "Choose an account"
-                  : "No Gmail accounts connected yet"}
-              </option>
-              {options.gmail_accounts.map((a) => (
-                <option key={a}>{a}</option>
-              ))}
-            </select>
-          </div>
-        )}
 
-        <div className="field">
-          <label htmlFor="b-cc">Cc</label>
-          <input
-            id="b-cc"
-            className="input"
-            type="email"
-            placeholder="sales@yourcompany.com"
-            value={cc}
-            onChange={(e) => setCc(e.target.value)}
-          />
-          <span className="hint">
-            Optional. Copied on every email in the campaign.
-          </span>
-        </div>
-
-        <div className="field-row">
-          <Pick
-            id="b-supplier"
-            label="Supplier"
-            value={supplier}
-            onChange={setSupplier}
-            options={options.companies}
-          />
-          <Pick
-            id="b-buyer"
-            label="Buyer"
-            value={buyer}
-            onChange={setBuyer}
-            options={options.companies}
-          />
-          <Pick
-            id="b-leads"
-            label="Lead list"
-            value={leadList}
-            onChange={setLeadList}
-            options={options.lead_lists}
-          />
-        </div>
-
-        <div className="field">
-          <label htmlFor="b-prompt">Prompt</label>
-          <textarea
-            id="b-prompt"
-            className="input textarea"
-            rows={8}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-          />
-          <span className="hint">
-            How Gazi should write: the angle, the tone, what to mention and what
-            to avoid.
-          </span>
-        </div>
-
-        <div className="field">
-          <label htmlFor="b-files">Attachments</label>
-          {files.length > 0 && (
-            <ul className="chips" aria-label="Attached files">
-              {files.map((f) => (
-                <li key={f.id} className="chip">
-                  {f.name}
-                  <button
-                    type="button"
-                    className="link-button"
-                    aria-label={`Remove ${f.name}`}
-                    onClick={() => setFiles((list) => list.filter((x) => x.id !== f.id))}
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <input
-            id="b-files"
-            type="file"
-            accept="application/pdf,image/png,image/jpeg"
-            multiple
-            disabled={uploading || files.length >= 3}
-            onChange={(e) => {
-              void addFiles(e.target.files);
-              e.target.value = "";
-            }}
-            aria-describedby="b-files-hint"
-          />
-          {fileError ? (
-            <span id="b-files-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
-              {fileError}
-            </span>
-          ) : (
-            <span id="b-files-hint" className="hint">
-              {uploading
-                ? "Uploading…"
-                : "Optional. A catalogue, price list or company profile (PDF, PNG or JPEG; up to 3, 10 MB each). Gazi reads them when writing, and they're saved with your answers."}
-            </span>
-          )}
-        </div>
-
-        <div className="field">
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <label htmlFor="b-example">Example</label>
-            <label className="check" style={{ marginLeft: "auto" }}>
-              <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
-              <span>Research online</span>
-            </label>
-            <button
-              className="btn"
-              type="button"
-              disabled={writing || !supplier || !buyer || !prompt.trim()}
-              onClick={() => void writeExample()}
-            >
-              {writing
-                ? research
-                  ? "Researching and writing…"
-                  : "Writing…"
-                : example
-                  ? "Write again"
-                  : "Write example"}
-            </button>
-          </div>
-          <textarea
-            id="b-example"
-            className="input textarea"
-            rows={10}
-            value={example}
-            onChange={(e) => setExample(e.target.value)}
-            aria-describedby="b-example-hint"
-          />
-          {exampleError ? (
-            <span
-              id="b-example-hint"
-              className="hint"
-              role="alert"
-              style={{ color: "var(--danger)" }}
-            >
-              {exampleError}
-            </span>
-          ) : (
-            <span id="b-example-hint" className="hint">
-              Choose a supplier and a buyer and write the prompt, then Gazi
-              writes an example email from their HubSpot details and your
-              attachments. Tick Research online to let Gazi also look things up
-              on the web (slower, up to a minute). Edit it until it reads right;
-              Gazi matches it when writing the campaign.
-            </span>
-          )}
-        </div>
-
-        {error && (
-          <p className="notice notice-error" role="alert">
-            {error}
-          </p>
-        )}
-        <div>
-          <button
-            className="btn btn-primary"
-            type="submit"
-            disabled={busy || !exampleReady}
-          >
-            {busy ? "Saving…" : "Save campaign setup"}
-          </button>
-          {!exampleReady && (
-            <p className="hint" style={{ marginTop: 8 }}>
-              {example.trim()
-                ? "The supplier, buyer, prompt, files or research setting changed. Write the example again and check it before saving."
-                : "Write the example and check it first. Nothing is saved until you do."}
-            </p>
-          )}
-        </div>
-      </form>
-    </main>
+            <div className="brief-card">
+              {error && (
+                <p className="notice notice-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <button className="btn btn-primary btn-block" type="submit" disabled={busy || !exampleReady}>
+                {busy ? "Saving…" : "Save campaign setup"}
+              </button>
+              {!exampleReady && (
+                <p className="hint">
+                  {example.trim()
+                    ? "Something changed since the example was written. Write it again and check it before saving."
+                    : "Write the example and check it first. Nothing is saved until you do."}
+                </p>
+              )}
+            </div>
+          </aside>
+        </form>
+      </main>
+    </div>
   );
+}
+
+// A web address becomes a link (opened in a new tab); "HubSpot" and file names are shown as labels.
+function Source({ value }: { value: string }) {
+  let url: URL | null = null;
+  try {
+    url = /^https?:\/\//i.test(value) ? new URL(value) : null;
+  } catch {
+    url = null;
+  }
+  if (url) {
+    return (
+      <a className="src" href={url.href} target="_blank" rel="noopener noreferrer">
+        Web · {url.hostname.replace(/^www\./, "")}
+      </a>
+    );
+  }
+  return <span className="src">{value === "HubSpot" ? "HubSpot" : `File · ${value}`}</span>;
 }
 
 function Pick(props: {
