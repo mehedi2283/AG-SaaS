@@ -353,3 +353,17 @@ async def test_research_and_files_go_to_openai_responses(
 def sent_schema(body: dict[str, Any]) -> dict[str, Any]:
     schema: dict[str, Any] = body["text"]["format"]["schema"]["properties"]
     return schema
+
+
+async def test_the_client_picks_the_model_from_the_allowed_list(bapi: Harness, seed: Seed, settings: Settings) -> None:
+    _, token = await _link(bapi, seed)
+    opts = (await bapi.client.get(f"/public/brief/{token}")).json()
+    assert opts["models"] == settings.allowed_models and opts["default_model"] == settings.default_writing_model
+
+    llm = FakeLlm(("Spice", "Hello, we make spice blends. Could I send our catalogue?"))
+    bapi.app.state.llm = llm  # type: ignore[attr-defined]
+    body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Hi", "model": settings.allowed_models[-1]}
+    assert (await bapi.client.post(f"/public/brief/{token}/example", json=body)).status_code == 200
+    assert llm.calls[0]["model"] == settings.allowed_models[-1]
+    r = await bapi.client.post(f"/public/brief/{token}/example", json={**body, "model": "gpt-9-ultra"})
+    assert r.status_code == 422 and r.json()["error_code"] == "model_not_allowed" and len(llm.calls) == 1

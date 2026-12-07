@@ -134,7 +134,9 @@ async def _resolve(pool: asyncpg.Pool, token: str) -> tuple[UUID, UUID, str]:
     return row["link_id"], row["tenant_id"], row["tenant_name"]
 
 
-async def options(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, token: str) -> BriefOptions:
+async def options(
+    pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, settings: Settings, token: str
+) -> BriefOptions:
     _, tenant_id, workspace = await _resolve(pool, token)
     cached = _options_cache.get(tenant_id)
     if cached and time.monotonic() - cached[0] < _OPTIONS_TTL:
@@ -146,6 +148,7 @@ async def options(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, t
                 configs[provider] = await provider_config(conn, crypto, tenant_id, provider)
             except JobFailed:
                 pass  # not connected: the page says so (HubSpot) or falls back to typing (Instantly)
+        ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
     companies: list[dict[str, str]] = []
     lists: list[dict[str, str]] = []
     if "hubspot" in configs:
@@ -172,6 +175,8 @@ async def options(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, t
         lead_lists=[Choice(**x) for x in lists],
         instantly_accounts=mailboxes,
         gmail_accounts=[],
+        models=settings.allowed_models,
+        default_model=ai.writing_model,
     )
     _options_cache[tenant_id] = (time.monotonic(), result)
     return result
@@ -289,6 +294,9 @@ async def example(
             raise Unprocessable("HubSpot isn't connected to this workspace yet.", code="hubspot_not_connected") from exc
         ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
         prompt = await ensure_prompt(conn, "brief_example", ai.writing_model)
+        model = body.model or ai.writing_model
+        if model not in settings.allowed_models:
+            raise Unprocessable("Choose one of the offered models.", code="model_not_allowed")
         files = await _link_files(conn, link_id, body.file_ids)
     hubspot = HubSpotClient(http, config["api_key"])
     try:
@@ -313,7 +321,7 @@ async def example(
             result = await llm.complete(
                 pool,
                 tenant_id,
-                model=ai.writing_model,
+                model=model,
                 system=prompt.system,
                 user=user + feedback,
                 output=BriefExample,

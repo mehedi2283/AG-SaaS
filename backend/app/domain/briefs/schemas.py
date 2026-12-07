@@ -43,6 +43,8 @@ class BriefOptions(BaseModel):
     lead_lists: list[Choice]
     instantly_accounts: list[str]  # active sending mailboxes; empty when Instantly isn't connected
     gmail_accounts: list[str]  # none until Gmail sign-in exists
+    models: list[str]  # models the example may be written with
+    default_model: str  # the workspace's writing model
 
 
 class BriefIn(BaseModel):
@@ -54,10 +56,9 @@ class BriefIn(BaseModel):
     buyer: Choice
     lead_list: Choice
     prompt: str = Field(min_length=1, max_length=5000)
-    example: str = Field(min_length=1, max_length=10000)
-    file_ids: list[UUID] = Field(
-        default_factory=list, max_length=MAX_FILES
-    )  # written with "Write example" and checked by the client
+    example: str = Field(min_length=1, max_length=10000)  # written with "Write example" and checked by the client
+    file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
+    model: str | None = Field(default=None, max_length=60)  # the model the example was written with
 
 
 class InstantlyAccountIn(BaseModel):
@@ -76,6 +77,7 @@ class ExampleIn(BaseModel):
     buyer_id: str = Field(min_length=1, max_length=40)
     prompt: str = Field(min_length=1, max_length=5000)
     research: bool = False  # let the model search the web as well as use HubSpot
+    model: str | None = Field(default=None, max_length=60)  # one of BriefOptions.models; None = workspace default
     file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
 
 

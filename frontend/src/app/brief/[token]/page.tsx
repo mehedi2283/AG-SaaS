@@ -11,6 +11,8 @@ type Options = {
   companies: Choice[];
   lead_lists: Choice[];
   instantly_accounts: string[];
+  models: string[];
+  default_model: string;
   gmail_accounts: string[];
 };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -52,6 +54,7 @@ export default function CampaignBriefPage() {
   // What the example was written for; changing supplier, buyer or prompt means writing it again.
   const [exampleFor, setExampleFor] = useState<string | null>(null);
   const [research, setResearch] = useState(false);
+  const [model, setModel] = useState("");
   const [findings, setFindings] = useState<{ fact: string; source: string }[]>([]);
   const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -78,7 +81,7 @@ export default function CampaignBriefPage() {
 
   const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
 
-  const current = `${supplier}|${buyer}|${prompt.trim()}|${research}|${files.map((f) => f.id).join(",")}`;
+  const current = `${supplier}|${buyer}|${prompt.trim()}|${research}|${model}|${files.map((f) => f.id).join(",")}`;
 
   // Uploads each picked file straight away; the example and the saved answers refer to them by id.
   async function addFiles(picked: FileList | null) {
@@ -121,6 +124,7 @@ export default function CampaignBriefPage() {
           buyer_id: buyer,
           prompt: prompt.trim(),
           research,
+          model: model || options?.default_model,
           file_ids: files.map((f) => f.id),
         }),
       });
@@ -208,6 +212,7 @@ export default function CampaignBriefPage() {
           prompt: prompt.trim(),
           example: example.trim(),
           file_ids: files.map((f) => f.id),
+          model: model || options.default_model,
         }),
       });
       if (!r.ok) return setError(await problem(r));
@@ -505,10 +510,30 @@ export default function CampaignBriefPage() {
                 <h2 className="brief-step" id="s-example">
                   <span className="n" aria-hidden="true">4</span>Example email
                 </h2>
-                <label className="check">
-                  <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
-                  <span>Research online</span>
-                </label>
+                <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+                  <label htmlFor="b-model" className="sr-only">
+                    Model
+                  </label>
+                  <select
+                    id="b-model"
+                    className="input select"
+                    style={{ height: 34, width: "auto" }}
+                    value={model || options.default_model}
+                    onChange={(e) => setModel(e.target.value)}
+                    title="The AI model that writes the example"
+                  >
+                    {options.models.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                        {m === options.default_model ? " (default)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="check">
+                    <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
+                    <span>Research online</span>
+                  </label>
+                </div>
               </div>
               <button
                 className="btn btn-block"
