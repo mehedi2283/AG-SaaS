@@ -33,11 +33,12 @@ def get_http(request: Request) -> httpx.AsyncClient:
 @router.get("/brief/{token}")
 async def brief_options(
     token: str,
+    request: Request,
     pool: asyncpg.Pool = Depends(get_pool),
     crypto: Crypto = Depends(get_crypto),
     http: httpx.AsyncClient = Depends(get_http),
 ) -> BriefOptions:
-    return await service.options(pool, crypto, http, token)
+    return await service.options(pool, crypto, http, request.app.state.settings, token)
 
 
 @router.post("/brief/{token}", status_code=status.HTTP_201_CREATED)

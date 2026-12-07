@@ -176,6 +176,7 @@ function Answer({ submission }: { submission: Submission }) {
     lead_list: { name: string };
     prompt: string;
     example?: string | null;
+    model?: string | null;
   };
   return (
     <dl className="facts" style={{ marginBottom: 16 }}>
@@ -199,6 +200,12 @@ function Answer({ submission }: { submission: Submission }) {
       <dd>{p.lead_list.name}</dd>
       <dt>Prompt</dt>
       <dd style={{ whiteSpace: "pre-wrap" }}>{p.prompt}</dd>
+      {p.model && (
+        <>
+          <dt>Model</dt>
+          <dd>{p.model}</dd>
+        </>
+      )}
       {p.example && (
         <>
           <dt>Example</dt>
