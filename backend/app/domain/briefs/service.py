@@ -150,11 +150,16 @@ async def options(
                 pass  # not connected: the page says so (HubSpot) or falls back to typing (Instantly)
         ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
     companies: list[dict[str, str]] = []
+    suppliers: list[dict[str, str]] = []
+    buyers: list[dict[str, str]] = []
     lists: list[dict[str, str]] = []
     if "hubspot" in configs:
         client = HubSpotClient(http, configs["hubspot"]["api_key"])
         try:
             companies, lists = await client.companies(), await client.contact_lists()
+            company_lists = await client.company_lists()
+            suppliers = await _by_list(client, companies, company_lists, "supplier")
+            buyers = await _by_list(client, companies, company_lists, "buyer")
         except ProviderError as exc:
             log.error("brief.hubspot_failed", status=exc.status, retryable=exc.retryable, error_code="hubspot_failed")
             raise ServiceUnavailable(
@@ -172,6 +177,8 @@ async def options(
         workspace=workspace,
         hubspot_connected="hubspot" in configs,
         companies=[Choice(**c) for c in companies],
+        suppliers=[Choice(**c) for c in suppliers],
+        buyers=[Choice(**c) for c in buyers],
         lead_lists=[Choice(**x) for x in lists],
         instantly_accounts=mailboxes,
         gmail_accounts=[],
@@ -227,6 +234,17 @@ async def check_instantly_account(
     accounts = await _instantly_accounts(pool, crypto, http, tenant_id)
     email = _match(accounts, body.email)
     return InstantlyAccountOut(email=email, active=accounts[email] == 1)
+
+
+async def _by_list(
+    client: HubSpotClient, companies: list[dict[str, str]], company_lists: list[dict[str, str]], word: str
+) -> list[dict[str, str]]:
+    """Companies in any company list whose name contains `word` (e.g. "US Supplier Prospect"); all if none."""
+    ids: set[str] = set()
+    for lst in company_lists:
+        if word in lst["name"].lower():
+            ids |= await client.list_member_ids(lst["id"])
+    return [c for c in companies if c["id"] in ids] if ids else companies
 
 
 async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, token: str, body: BriefIn) -> None:
