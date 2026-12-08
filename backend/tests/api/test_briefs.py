@@ -145,7 +145,8 @@ def _brief(**overrides: Any) -> dict[str, Any]:
         "sender_emails": ["abbas@send.example"],
         "cc": "sales@husainaglobal.com",
         "supplier": {"id": "2", "name": "Jindal Home"},
-        "buyer": {"id": "1", "name": "Foodco"},
+        "buyers": [{"id": "1", "name": "Foodco"}, {"id": "3", "name": "Spice Hub"}],
+        "example_for": {"id": "1", "name": "Foodco"},
         "lead_list": {"id": "10", "name": "Spice importers"},
         "prompt": "Introduce the spice range.",
         "example": "Subject: Spice range\n\nHello, we make spice blends.",
@@ -172,6 +173,7 @@ async def test_link_shows_the_workspaces_hubspot_data_and_stores_the_answer(bapi
     assert r.status_code == 201, r.text
     subs = (await bapi.client.get("/v1/brief-submissions", headers=headers)).json()
     assert len(subs) == 1 and subs[0]["payload"]["supplier"]["name"] == "Jindal Home"
+    assert [b["name"] for b in subs[0]["payload"]["buyers"]] == ["Foodco", "Spice Hub"]
     links = (await bapi.client.get("/v1/brief-links", headers=headers)).json()
     assert links[0]["submissions"] == 1 and "url_path" not in links[0]  # the token is shown only once
 
@@ -202,6 +204,7 @@ async def test_bad_answers_are_rejected(bapi: Harness, seed: Seed) -> None:
         _brief(sender_emails=["not-an-email"]),
         _brief(sender_emails=[]),
         _brief(prompt=""),
+        _brief(buyers=[]),
         _brief(example=""),
         {k: v for k, v in _brief().items() if k != "example"},
         _brief(extra="x"),

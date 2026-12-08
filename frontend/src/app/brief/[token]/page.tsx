@@ -49,7 +49,10 @@ export default function CampaignBriefPage() {
   const [gmail, setGmail] = useState("");
   const [cc, setCc] = useState("");
   const [supplier, setSupplier] = useState("");
-  const [buyer, setBuyer] = useState("");
+  const [buyers, setBuyers] = useState<string[]>([]);
+  const [previewBuyer, setPreviewBuyer] = useState("");
+  // The example is written for one selected buyer; the campaign uses the same setup for all of them.
+  const buyer = buyers.includes(previewBuyer) ? previewBuyer : (buyers[0] ?? "");
   const [leadList, setLeadList] = useState("");
   const [prompt, setPrompt] = useState("");
   const [example, setExample] = useState("");
@@ -192,8 +195,8 @@ export default function CampaignBriefPage() {
       );
     if (cc.trim() && !EMAIL.test(cc.trim()))
       return setError("The Cc address isn't a valid email.");
-    if (!supplier || !buyer || !leadList)
-      return setError("Choose a supplier, a buyer and a lead list.");
+    if (!supplier || buyers.length === 0 || !leadList)
+      return setError("Choose a supplier, at least one buyer and a lead list.");
     if (!prompt.trim())
       return setError("Write a prompt so Gazi knows what to say.");
     if (!exampleReady)
@@ -209,7 +212,8 @@ export default function CampaignBriefPage() {
           sender_emails: from,
           cc: cc.trim() || null,
           supplier: pick(options.suppliers, supplier),
-          buyer: pick(options.buyers, buyer),
+          buyers: buyers.map((id) => pick(options.buyers, id)),
+          example_for: pick(options.buyers, buyer),
           lead_list: pick(options.lead_lists, leadList),
           prompt: prompt.trim(),
           example: example.trim(),
@@ -439,9 +443,9 @@ export default function CampaignBriefPage() {
               </h2>
               <div className="field-row">
                 <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.suppliers} />
-                <Pick id="b-buyer" label="Buyer" value={buyer} onChange={setBuyer} options={options.buyers} />
                 <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
               </div>
+              <BuyerPicker options={options.buyers} selected={buyers} onChange={setBuyers} />
             </section>
 
             <section className="brief-card" aria-labelledby="s-how">
@@ -537,6 +541,27 @@ export default function CampaignBriefPage() {
                   </label>
                 </div>
               </div>
+              {buyers.length > 1 && (
+                <div className="field">
+                  <label htmlFor="b-example-for">Example for</label>
+                  <select
+                    id="b-example-for"
+                    className="input select"
+                    value={buyer}
+                    onChange={(e) => setPreviewBuyer(e.target.value)}
+                  >
+                    {buyers.map((id) => (
+                      <option key={id} value={id}>
+                        {pick(options.buyers, id)?.name ?? id}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="hint">
+                    One example is enough to check the wording: the campaign writes to all {buyers.length} buyers the
+                    same way.
+                  </span>
+                </div>
+              )}
               <button
                 className="btn btn-block"
                 type="button"
@@ -559,7 +584,7 @@ export default function CampaignBriefPage() {
                 className="input textarea"
                 rows={14}
                 value={example}
-                placeholder="Choose a supplier and a buyer and write the prompt, then click Write example. The email appears here for you to read and edit."
+                placeholder="Choose a supplier and at least one buyer and write the prompt, then click Write example. The email appears here for you to read and edit."
                 onChange={(e) => setExample(e.target.value)}
                 aria-describedby="b-example-hint"
               />
@@ -632,6 +657,54 @@ function Source({ value }: { value: string }) {
     );
   }
   return <span className="src">{value === "HubSpot" ? "HubSpot" : `File · ${value}`}</span>;
+}
+
+// Several buyers can share one setup. A searchable checklist: a plain <select multiple> is hard to use.
+function BuyerPicker(props: { options: Choice[]; selected: string[]; onChange: (ids: string[]) => void }) {
+  const [query, setQuery] = useState("");
+  const shown = props.options.filter((o) => o.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const allShown = shown.length > 0 && shown.every((o) => props.selected.includes(o.id));
+  const toggle = (id: string) =>
+    props.onChange(props.selected.includes(id) ? props.selected.filter((x) => x !== id) : [...props.selected, id]);
+  const toggleShown = () =>
+    props.onChange(
+      allShown
+        ? props.selected.filter((id) => !shown.some((o) => o.id === id))
+        : [...props.selected, ...shown.map((o) => o.id).filter((id) => !props.selected.includes(id))],
+    );
+  return (
+    <fieldset className="field">
+      <legend style={{ fontSize: "var(--t-14)", fontWeight: 500 }}>
+        Buyers{" "}
+        <span className="muted" style={{ fontWeight: 400 }}>
+          ({props.selected.length} selected)
+        </span>
+      </legend>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input
+          className="input"
+          type="search"
+          placeholder="Search buyers"
+          aria-label="Search buyers"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <button className="btn" type="button" onClick={toggleShown} disabled={shown.length === 0}>
+          {allShown ? "Clear" : query.trim() ? "Select shown" : "Select all"}
+        </button>
+      </div>
+      <div className="checklist" role="group" aria-label="Buyers">
+        {shown.map((o) => (
+          <label key={o.id} className="check">
+            <input type="checkbox" checked={props.selected.includes(o.id)} onChange={() => toggle(o.id)} />
+            <span>{o.name}</span>
+          </label>
+        ))}
+        {shown.length === 0 && <span className="muted small">No buyers match.</span>}
+      </div>
+      <span className="hint">The campaign uses the same sender, prompt and example style for every buyer you tick.</span>
+    </fieldset>
+  );
 }
 
 function Pick(props: {

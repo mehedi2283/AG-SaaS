@@ -458,6 +458,10 @@ label.btn.is-busy { opacity: 0.55; pointer-events: none; }
   background: var(--violet-wash); color: var(--violet); font-size: var(--t-13);
 }
 .brief-card > .hint { font-size: var(--t-13); color: var(--ink-2); margin: 0; }
+.checklist {
+  display: grid; gap: 8px; max-height: 240px; overflow-y: auto; padding: 10px 12px;
+  border: 1px solid var(--rule-strong); border-radius: var(--radius);
+}
 .brief-side-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .brief .field-row .field { min-width: 160px; }
 .findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
