@@ -172,7 +172,8 @@ function Answer({ submission }: { submission: Submission }) {
     sender_emails?: string[];
     cc?: string | null;
     supplier: { name: string };
-    buyer: { name: string };
+    buyer?: { name: string }; // answers saved before multiple buyers
+    buyers?: { name: string }[];
     lead_list: { name: string };
     prompt: string;
     example?: string | null;
@@ -194,8 +195,8 @@ function Answer({ submission }: { submission: Submission }) {
       )}
       <dt>Supplier</dt>
       <dd>{p.supplier.name}</dd>
-      <dt>Buyer</dt>
-      <dd>{p.buyer.name}</dd>
+      <dt>Buyers</dt>
+      <dd>{(p.buyers ?? (p.buyer ? [p.buyer] : [])).map((b) => b.name).join(", ")}</dd>
       <dt>Lead list</dt>
       <dd>{p.lead_list.name}</dd>
       <dt>Prompt</dt>

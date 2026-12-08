@@ -55,7 +55,8 @@ class BriefIn(BaseModel):
     sender_emails: list[Annotated[str, Field(pattern=_EMAIL, max_length=320)]] = Field(min_length=1, max_length=20)
     cc: str | None = Field(default=None, pattern=_EMAIL, max_length=320)
     supplier: Choice
-    buyer: Choice
+    buyers: list[Choice] = Field(min_length=1, max_length=250)  # the campaign applies the same setup to each
+    example_for: Choice | None = None  # the buyer the example was written for (one of buyers)
     lead_list: Choice
     prompt: str = Field(min_length=1, max_length=5000)
     example: str = Field(min_length=1, max_length=10000)  # written with "Write example" and checked by the client
