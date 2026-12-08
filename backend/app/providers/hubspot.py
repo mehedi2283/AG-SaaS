@@ -35,6 +35,26 @@ class HubSpotClient:
 
     async def contact_lists(self, limit: int = 100) -> list[dict[str, str]]:
         """Contact lists and segments as {id, name}."""
+        return await self._lists("0-1", limit)
+
+    async def company_lists(self, limit: int = 100) -> list[dict[str, str]]:
+        """Company lists as {id, name}: how this account marks suppliers and buyers."""
+        return await self._lists("0-2", limit)
+
+    async def list_member_ids(self, list_id: str, limit: int = 250) -> set[str]:
+        """Record ids in a list. shortcut: first `limit` members only; page via `paging.next.after` if lists grow."""
+        data = await request(
+            self._http,
+            "hubspot",
+            "GET",
+            f"{BASE}/crm/v3/lists/{quote(list_id, safe='')}/memberships",
+            headers=self._headers,
+            params={"limit": limit},
+        )
+        rows = (data or {}).get("results") or []
+        return {str(r.get("recordId") if isinstance(r, dict) else r) for r in rows}
+
+    async def _lists(self, object_type_id: str, limit: int) -> list[dict[str, str]]:
         data = await request(
             self._http,
             "hubspot",
@@ -45,7 +65,9 @@ class HubSpotClient:
         )
         rows = [r for r in (data or {}).get("lists") or [] if isinstance(r, dict)]
         lists = [
-            {"id": str(r["listId"]), "name": str(r.get("name") or "")} for r in rows if r.get("objectTypeId") == "0-1"
+            {"id": str(r["listId"]), "name": str(r.get("name") or "")}
+            for r in rows
+            if r.get("objectTypeId") == object_type_id
         ]
         return sorted((x for x in lists if x["name"]), key=lambda x: x["name"].lower())
 

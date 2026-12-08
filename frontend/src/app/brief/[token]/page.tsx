@@ -9,6 +9,8 @@ type Options = {
   workspace: string;
   hubspot_connected: boolean;
   companies: Choice[];
+  suppliers: Choice[];
+  buyers: Choice[];
   lead_lists: Choice[];
   instantly_accounts: string[];
   models: string[];
@@ -206,8 +208,8 @@ export default function CampaignBriefPage() {
           sender,
           sender_emails: from,
           cc: cc.trim() || null,
-          supplier: pick(options.companies, supplier),
-          buyer: pick(options.companies, buyer),
+          supplier: pick(options.suppliers, supplier),
+          buyer: pick(options.buyers, buyer),
           lead_list: pick(options.lead_lists, leadList),
           prompt: prompt.trim(),
           example: example.trim(),
@@ -436,8 +438,8 @@ export default function CampaignBriefPage() {
                 <span className="n" aria-hidden="true">2</span>Who it&apos;s from and to
               </h2>
               <div className="field-row">
-                <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.companies} />
-                <Pick id="b-buyer" label="Buyer" value={buyer} onChange={setBuyer} options={options.companies} />
+                <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.suppliers} />
+                <Pick id="b-buyer" label="Buyer" value={buyer} onChange={setBuyer} options={options.buyers} />
                 <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
               </div>
             </section>

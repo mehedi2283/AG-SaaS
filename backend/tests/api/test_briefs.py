@@ -57,6 +57,9 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
                 "usage": {"input_tokens": 1200, "output_tokens": 80},
             },
         )
+    if request.url.path.startswith("/crm/v3/lists/") and request.url.path.endswith("/memberships"):
+        members = {"20": [{"recordId": "2"}], "21": [{"recordId": "1"}]}
+        return httpx.Response(200, json={"results": members.get(request.url.path.split("/")[4], [])})
     if request.url.path.startswith("/crm/v3/objects/companies/"):
         cid = request.url.path.rsplit("/", 1)[1]
         props = {
@@ -71,6 +74,8 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
                 "lists": [
                     {"listId": "10", "name": "Spice importers", "objectTypeId": "0-1"},
                     {"listId": "11", "name": "Company segment", "objectTypeId": "0-2"},
+                    {"listId": "20", "name": "US Supplier Prospect", "objectTypeId": "0-2"},
+                    {"listId": "21", "name": "Foodea - US Buyer Prospects", "objectTypeId": "0-2"},
                 ]
             },
         )
@@ -157,6 +162,9 @@ async def test_link_shows_the_workspaces_hubspot_data_and_stores_the_answer(bapi
     assert opts["workspace"] == "Husaina" and opts["hubspot_connected"] is True
     assert [c["name"] for c in opts["companies"]] == ["Foodco", "jindal Home"]  # sorted, any case
     assert opts["lead_lists"] == [{"id": "10", "name": "Spice importers"}]  # contact lists only
+    # Suppliers and buyers come from HubSpot company lists named "...supplier..." / "...buyer...".
+    assert opts["suppliers"] == [{"id": "2", "name": "jindal Home"}]
+    assert opts["buyers"] == [{"id": "1", "name": "Foodco"}]
     assert HUBSPOT_CALLS[0].headers["authorization"] == "Bearer pat-na1-secret-0000"  # this workspace's key
     assert opts["instantly_accounts"] == ["abbas@send.example", "zara@send.example"]  # active mailboxes only
 
