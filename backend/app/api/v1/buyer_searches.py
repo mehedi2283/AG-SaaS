@@ -90,7 +90,7 @@ async def start_search(
     queue: JobQueue = Depends(get_queue),
 ) -> SearchOut:
     """Starts the research in the background (usually 5-15 minutes)."""
-    return await service.start_search(conn, ctx, settings, queue, search_id)
+    return await service.start_search(conn, ctx, settings, queue, search_id, ctx.tenant_id)
 
 
 @router.post("/{search_id}/hubspot")
@@ -104,4 +104,4 @@ async def add_to_hubspot(
     http: httpx.AsyncClient = Depends(get_http),
 ) -> AddToHubSpotOut:
     """Adds the chosen buyers to HubSpot as companies in a new company list."""
-    return await service.add_to_hubspot(conn, ctx, pool, crypto, http, search_id, body)
+    return await service.add_to_hubspot(conn, ctx, pool, crypto, http, search_id, body, ctx.tenant_id)

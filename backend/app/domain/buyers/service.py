@@ -7,6 +7,7 @@ companies in a new company list (named "... Buyer Prospects", so the client page
 
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -86,35 +87,56 @@ async def options(
     )
 
 
-async def list_searches(conn: asyncpg.Connection) -> list[SearchSummary]:
-    rows = await conn.fetch(f"select {_COLUMNS} from public.buyer_searches s order by s.created_at desc limit 50")
+# Callers are a signed-in person (ctx, link_id None: sees every search) or a client link (ctx None, link_id: sees
+# only the searches it started; its conn runs as gazi_worker for the link's workspace).
+
+
+async def _audit(
+    conn: asyncpg.Connection, ctx: TenantContext | None, action: str, search_id: UUID, **diff: Any
+) -> None:
+    if ctx is not None:
+        await record(conn, ctx, action, target_table="buyer_searches", target_id=search_id, diff=diff or None)
+    else:
+        log.info(action, search_id=str(search_id), via="client_link", **diff)
+
+
+async def list_searches(conn: asyncpg.Connection, link_id: UUID | None = None) -> list[SearchSummary]:
+    rows = await conn.fetch(
+        f"select {_COLUMNS} from public.buyer_searches s where $1::uuid is null or s.link_id = $1"
+        " order by s.created_at desc limit 50",
+        link_id,
+    )
     return [SearchSummary(**dict(r)) for r in rows]
 
 
-async def get_search(conn: asyncpg.Connection, search_id: UUID) -> SearchOut:
+async def get_search(conn: asyncpg.Connection, search_id: UUID, link_id: UUID | None = None) -> SearchOut:
     row = await conn.fetchrow(
         f"""
         select {_COLUMNS}, s.instructions, s.max_results, s.model, s.summary, s.results, s.hubspot_list_id,
                coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name,
                                  'content_type', f.content_type, 'size_bytes', f.size_bytes) order by f.created_at)
                            from public.buyer_search_files f where f.search_id = s.id), '[]') as files
-          from public.buyer_searches s where s.id = $1
+          from public.buyer_searches s where s.id = $1 and ($2::uuid is null or s.link_id = $2)
         """,
         search_id,
+        link_id,
     )
     if row is None:
         raise NotFound("There's no such search.", code="not_found")
     return SearchOut(**dict(row))
 
 
-async def create_search(conn: asyncpg.Connection, ctx: TenantContext, settings: Settings, body: SearchIn) -> SearchOut:
+async def create_search(
+    conn: asyncpg.Connection, ctx: TenantContext | None, settings: Settings, body: SearchIn, link_id: UUID | None = None
+) -> SearchOut:
     ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
     model = body.model or ai.writing_model
     if model not in settings.allowed_models:
         raise Unprocessable("Choose one of the offered models.", code="model_not_allowed")
+    who = "created_by" if ctx else "link_id"  # a person, or the client link
     search_id: UUID = await conn.fetchval(
-        """
-        insert into public.buyer_searches (supplier, region, instructions, max_results, model, created_by)
+        f"""
+        insert into public.buyer_searches (supplier, region, instructions, max_results, model, {who})
         values ($1, $2, $3, $4, $5, $6) returning id
         """,
         body.supplier.model_dump(),
@@ -122,30 +144,22 @@ async def create_search(conn: asyncpg.Connection, ctx: TenantContext, settings: 
         body.instructions.strip(),
         body.max_results,
         model,
-        ctx.principal.user_id,
+        ctx.principal.user_id if ctx else link_id,
     )
-    await record(
-        conn,
-        ctx,
-        "buyer_search.created",
-        target_table="buyer_searches",
-        target_id=search_id,
-        diff={"supplier": body.supplier.name, "region": body.region},
-    )
+    await _audit(conn, ctx, "buyer_search.created", search_id, supplier=body.supplier.name, region=body.region)
     return await get_search(conn, search_id)
 
 
-async def upload_file(conn: asyncpg.Connection, search_id: UUID, name: str, data: bytes) -> SearchFileOut:
+async def upload_file(
+    conn: asyncpg.Connection, search_id: UUID, name: str, data: bytes, link_id: UUID | None = None
+) -> SearchFileOut:
     """A catalogue for a draft search. The type comes from the file's own first bytes."""
     if not data or len(data) > MAX_FILE_BYTES:
         raise Unprocessable("Files must be under 10 MB.", code="file_too_large")
     content_type = next((t for magic, t in briefs._FILE_TYPES.items() if data.startswith(magic)), None)
     if content_type is None:
         raise Unprocessable("Upload a PDF, PNG or JPEG file.", code="file_type")
-    status = await conn.fetchval("select status from public.buyer_searches where id = $1", search_id)
-    if status is None:
-        raise NotFound("There's no such search.", code="not_found")
-    if status != "draft":
+    if (await get_search(conn, search_id, link_id)).status != "draft":
         raise Unprocessable("Catalogues can only be added before the search starts.", code="search_started")
     if (
         await conn.fetchval("select count(*) from public.buyer_search_files where search_id = $1", search_id)
@@ -166,10 +180,17 @@ async def upload_file(conn: asyncpg.Connection, search_id: UUID, name: str, data
 
 
 async def start_search(
-    conn: asyncpg.Connection, ctx: TenantContext, settings: Settings, queue: JobQueue, search_id: UUID
+    conn: asyncpg.Connection,
+    ctx: TenantContext | None,
+    settings: Settings,
+    queue: JobQueue,
+    search_id: UUID,
+    tenant_id: UUID,
+    link_id: UUID | None = None,
 ) -> SearchOut:
+    await get_search(conn, search_id, link_id)  # 404 unless this caller may see it
     await ensure_access(conn, settings)
-    await ensure_token_budget(conn, settings, worker=False)
+    await ensure_token_budget(conn, settings, worker=ctx is None)
     today = await conn.fetchval(
         "select count(*) from public.buyer_searches where status <> 'draft' and created_at > now() - interval '1 day'"
     )
@@ -179,11 +200,10 @@ async def start_search(
         "update public.buyer_searches set status = 'queued' where id = $1 and status = 'draft' returning id", search_id
     )
     if started is None:
-        await get_search(conn, search_id)  # 404 if it doesn't exist
         raise Unprocessable("This search has already started.", code="search_started")
-    await queue.enqueue("find_buyers", ctx.tenant_id, str(search_id), job_id=f"buyers:{search_id}", queue=QUEUE_LLM)
-    await record(conn, ctx, "buyer_search.started", target_table="buyer_searches", target_id=search_id)
-    return await get_search(conn, search_id)
+    await queue.enqueue("find_buyers", tenant_id, str(search_id), job_id=f"buyers:{search_id}", queue=QUEUE_LLM)
+    await _audit(conn, ctx, "buyer_search.started", search_id)
+    return await get_search(conn, search_id, link_id)
 
 
 def domain_of(website: str) -> str:
@@ -197,20 +217,22 @@ def domain_of(website: str) -> str:
 
 async def add_to_hubspot(
     conn: asyncpg.Connection,
-    ctx: TenantContext,
+    ctx: TenantContext | None,
     pool: asyncpg.Pool,
     crypto: Crypto,
     http: httpx.AsyncClient,
     search_id: UUID,
     body: AddToHubSpotIn,
+    tenant_id: UUID,
+    link_id: UUID | None = None,
 ) -> AddToHubSpotOut:
-    search = await get_search(conn, search_id)
+    search = await get_search(conn, search_id, link_id)
     if search.status != "done":
         raise Unprocessable("The research hasn't finished yet.", code="search_not_done")
     picked = [search.results[i] for i in dict.fromkeys(body.indexes) if 0 <= i < len(search.results)]
     if not picked:
         raise Unprocessable("Choose at least one buyer.", code="nothing_selected")
-    client = await _hubspot(pool, crypto, http, ctx.tenant_id)
+    client = await _hubspot(pool, crypto, http, tenant_id)
     try:
         existing = await client.companies_by_domain([d for d in (domain_of(b.get("website", "")) for b in picked) if d])
         new = [b for b in picked if domain_of(b.get("website", "")) not in existing or not b.get("website")]
@@ -244,13 +266,14 @@ async def add_to_hubspot(
             ) from exc
         raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
     await conn.execute("update public.buyer_searches set hubspot_list_id = $1 where id = $2", list_id, search_id)
-    briefs._options_cache.pop(ctx.tenant_id, None)  # the client page offers the new buyer list straight away
-    await record(
+    briefs._options_cache.pop(tenant_id, None)  # the client page offers the new buyer list straight away
+    await _audit(
         conn,
         ctx,
         "buyer_search.added_to_hubspot",
-        target_table="buyer_searches",
-        target_id=search_id,
-        diff={"list_id": list_id, "list_name": body.list_name, "buyers": len(ids)},
+        search_id,
+        list_id=list_id,
+        list_name=body.list_name,
+        buyers=len(ids),
     )
     return AddToHubSpotOut(list_id=list_id, created=len([c for c in created if c]), existing=len(ids) - len(created))
