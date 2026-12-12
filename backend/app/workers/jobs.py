@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.domain.buyers.jobs import find_buyers
 from app.domain.campaigns.launch import launch_campaign, set_campaign_running
 from app.domain.generation.jobs import generate_campaign, generate_lead_sequence
 from app.domain.integrations.check import check_integration
@@ -24,4 +25,5 @@ ALL: list[Any] = [
     apollo_search,
     weekly_report,
     check_integration,
+    find_buyers,
 ]

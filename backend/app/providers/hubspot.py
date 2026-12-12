@@ -102,3 +102,58 @@ class HubSpotClient:
         )
         props = (data or {}).get("properties") or {}
         return {k: str(v).strip() for k, v in props.items() if k in self.COMPANY_FIELDS and v not in (None, "")}
+
+    # ---- writes (Find buyers -> Add to HubSpot). Needs crm.objects.companies.write and crm.lists.write scopes.
+
+    async def companies_by_domain(self, domains: list[str]) -> dict[str, str]:
+        """Existing companies for these domains, domain -> id, so adding buyers doesn't create duplicates."""
+        if not domains:
+            return {}
+        body = {
+            "filterGroups": [{"filters": [{"propertyName": "domain", "operator": "IN", "values": domains[:100]}]}],
+            "properties": ["domain"],
+            "limit": 100,
+        }
+        data = await request(
+            self._http, "hubspot", "POST", f"{BASE}/crm/v3/objects/companies/search", headers=self._headers, json=body
+        )
+        rows = (data or {}).get("results") or []
+        return {
+            str((r.get("properties") or {}).get("domain") or "").lower(): str(r["id"])
+            for r in rows
+            if isinstance(r, dict) and (r.get("properties") or {}).get("domain")
+        }
+
+    async def create_companies(self, companies: list[dict[str, str]]) -> list[str]:
+        """Creates companies (up to 100) from property dicts and returns their ids in the same order."""
+        if not companies:
+            return []
+        body = {"inputs": [{"properties": c} for c in companies[:100]]}
+        data = await request(
+            self._http,
+            "hubspot",
+            "POST",
+            f"{BASE}/crm/v3/objects/companies/batch/create",
+            headers=self._headers,
+            json=body,
+        )
+        rows = (data or {}).get("results") or []
+        by_name = {str((r.get("properties") or {}).get("name") or ""): str(r["id"]) for r in rows}
+        # The batch answer isn't guaranteed to keep the input order, so match on name.
+        return [by_name.get(c["name"], "") for c in companies[:100]]
+
+    async def create_company_list(self, name: str) -> str:
+        """A new static (manual) company list; returns its id."""
+        body = {"name": name, "objectTypeId": "0-2", "processingType": "MANUAL"}
+        data = await request(self._http, "hubspot", "POST", f"{BASE}/crm/v3/lists", headers=self._headers, json=body)
+        return str(((data or {}).get("list") or {}).get("listId") or "")
+
+    async def add_to_list(self, list_id: str, record_ids: list[str]) -> None:
+        await request(
+            self._http,
+            "hubspot",
+            "PUT",
+            f"{BASE}/crm/v3/lists/{quote(list_id, safe='')}/memberships/add",
+            headers=self._headers,
+            json=[r for r in record_ids if r],
+        )

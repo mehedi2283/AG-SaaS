@@ -35,6 +35,8 @@ READ_ROLE = {
     "brief_links": "admin",
     "brief_submissions": "viewer",
     "brief_files": "viewer",
+    "buyer_searches": "viewer",
+    "buyer_search_files": "viewer",
 }
 
 # A column each table lets `authenticated` UPDATE (used for no-op cross-tenant update attempts).
@@ -855,3 +857,54 @@ def test_a_worker_cannot_attach_a_file_to_another_workspaces_link(conn: psycopg.
                 " values (%s, 'x.pdf', 'application/pdf', 1, '\\x25')",
                 [seed.b.rows["brief_links"]],
             )
+
+
+def test_members_start_a_draft_search_but_cannot_fake_results(conn: psycopg.Connection, seed: Seed) -> None:
+    search = seed.a.rows["buyer_searches"]
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        c.execute("update public.buyer_searches set status = 'queued' where id = %s", [search])
+        assert scalar(c, "select status from public.buyer_searches where id = %s", [search]) == "queued"
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        with pytest.raises(errors.InsufficientPrivilege):  # results are written by the worker only
+            c.execute("update public.buyer_searches set results = '[]' where id = %s", [search])
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        with pytest.raises(errors.InsufficientPrivilege):  # draft -> done is not allowed
+            c.execute("update public.buyer_searches set status = 'done' where id = %s", [search])
+    with as_user(conn, seed.a.users["viewer"], seed.a.id) as c:
+        c.execute("update public.buyer_searches set status = 'queued' where id = %s", [search])
+        assert scalar(c, "select status from public.buyer_searches where id = %s", [search]) == "draft"
+
+
+def test_catalogues_go_only_to_draft_searches(conn: psycopg.Connection, seed: Seed) -> None:
+    search = seed.a.rows["buyer_searches"]
+    add = (
+        "insert into public.buyer_search_files (search_id, name, content_type, size_bytes, data)"
+        " values (%s, 'c.pdf', 'application/pdf', 1, '\\x25')"
+    )
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        c.execute(add, [search])  # draft: fine
+    setup = [f"update public.buyer_searches set status = 'queued' where id = '{search}'"]
+    with as_user(conn, seed.a.users["member"], seed.a.id, setup=setup) as c:
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute(add, [search])
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        with pytest.raises((errors.InsufficientPrivilege, errors.ForeignKeyViolation)):
+            c.execute(add, [seed.b.rows["buyer_searches"]])  # another workspace's search
+
+
+def test_stalled_buyer_searches_are_picked_up(conn: psycopg.Connection, seed: Seed) -> None:
+    search = seed.a.rows["buyer_searches"]
+    conn.execute("begin")
+    try:
+        conn.execute("set local session_replication_role = replica")  # skip touch_updated_at for this setup
+        conn.execute(
+            "update public.buyer_searches set status = 'researching', updated_at = now() - interval '1 hour'"
+            " where id = %s",
+            [search],
+        )
+        conn.execute("set local session_replication_role = origin")
+        conn.execute("set local role gazi_worker")
+        kinds = {(r[0], r[2]) for r in conn.execute("select * from app.stuck_work()")}
+        assert ("buyer_search", search) in kinds
+    finally:
+        conn.execute("rollback")

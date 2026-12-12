@@ -24,6 +24,7 @@ REQUEUE: dict[str, tuple[str, str, str]] = {
     "lead_import": ("import_leads", QUEUE_IMPORTS, "import"),
     "apollo_search": ("apollo_search", QUEUE_IMPORTS, "apollo"),
     "lead_generation": ("generate_lead_sequence", QUEUE_LLM, "gen-lead"),
+    "buyer_search": ("find_buyers", QUEUE_LLM, "buyers"),
 }
 
 

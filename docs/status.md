@@ -32,6 +32,7 @@ approve pushing to `main`).
 | Sign-up | Hidden on the sign-in page (2026-12-02); GoTrue `DISABLE_SIGNUP` must also be set on the VPS to block the API | |
 | Platform OpenAI key set by a superuser (`/admin` → Platform settings; checked with OpenAI, encrypted; falls back to the Docker secret) | Done (2026-12-03) | Tests; RLS tests. Interim: any superuser can change it, to be tightened later |
 | Client page: attachments (PDF/PNG/JPEG, kept with answers) + "Research online" (OpenAI Responses API web search) | Done (2026-12-07) | Tests with recorded OpenAI responses; **not yet tried against real OpenAI**. Host Nginx on the VPS needs the /api/public/brief/ block (11m body, 180s timeout) |
+| Find buyers (`/buyers`): AI web research for buyers of a supplier's products in a region (OpenAI background response + polling job), review table, CSV, Add to HubSpot (companies + company list) | Done (2026-12-12) | Tests with recorded OpenAI/HubSpot responses; **not yet run against real OpenAI or HubSpot**. HubSpot token needs crm.objects.companies.write + crm.lists.write. Host Nginx needs the buyer-searches files block (11m) |
 | Screens | Built | Each page compiles on the dev server; **not yet clicked through in a browser** |
 
 ## Before going live

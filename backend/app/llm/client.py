@@ -105,6 +105,62 @@ class LlmClient:
         web_search: bool = False,
         files: Sequence[tuple[str, str, bytes]] = (),  # (name, content type, bytes): PDFs and PNG/JPEG images
     ) -> LlmResult:
+        key = await self._preflight(pool, tenant_id)
+        responses_api = web_search or bool(files)
+        body = self._body(model, system, user, output, temperature, web_search, files, responses_api)
+        data = await self._send(tenant_id, model, key, OPENAI_RESPONSES_URL if responses_api else OPENAI_URL, body)
+        return await self._finish(pool, tenant_id, data, responses_api, output, model, ref_table, ref_id, job_id)
+
+    async def start_research(
+        self,
+        pool: asyncpg.Pool,
+        tenant_id: UUID,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        output: type[T],
+        files: Sequence[tuple[str, str, bytes]] = (),
+    ) -> str:
+        """Starts a long web-research run as an OpenAI background response and returns its id (poll_research)."""
+        key = await self._preflight(pool, tenant_id)
+        body = self._body(model, system, user, output, 0.2, True, files, True)
+        body["background"] = True
+        if model.startswith(("gpt-5", "o")):
+            body["reasoning"] = {"effort": "high"}
+        data = await self._send(tenant_id, model, key, OPENAI_RESPONSES_URL, body)
+        try:
+            return str(data["id"])
+        except (KeyError, TypeError) as exc:
+            raise JobFailed("llm_bad_output", "no response id") from exc
+
+    async def poll_research(
+        self,
+        pool: asyncpg.Pool,
+        tenant_id: UUID,
+        response_id: str,
+        *,
+        model: str,
+        output: type[T],
+        ref_table: str,
+        ref_id: UUID | None,
+        job_id: str | None,
+    ) -> LlmResult | None:
+        """None while the research is still running; the result (usage logged) once it has finished."""
+        async with as_worker(pool, tenant_id) as conn:
+            key = await self._api_key(conn)
+        if key is None:
+            raise JobFailed("llm_not_configured", "no OpenAI key: set one in /admin or GAZI_OPENAI_API_KEY")
+        data = await self._send(tenant_id, model, key, f"{OPENAI_RESPONSES_URL}/{response_id}", None)
+        status = data.get("status")
+        if status in ("queued", "in_progress"):
+            return None
+        if status != "completed":
+            log.warning("llm.research_ended", status=status, error_code="llm_research_failed")
+            raise JobFailed("llm_research_failed", f"OpenAI research ended as {status}")
+        return await self._finish(pool, tenant_id, data, True, output, model, ref_table, ref_id, job_id)
+
+    async def _preflight(self, pool: asyncpg.Pool, tenant_id: UUID) -> str:
         # Short transactions only: no DB transaction stays open during the (slow) model call, and the usage row is
         # committed even if the caller's own work fails afterwards.
         try:
@@ -116,9 +172,19 @@ class LlmClient:
             raise JobFailed(exc.error_code) from exc
         if key is None:
             raise JobFailed("llm_not_configured", "no OpenAI key: set one in /admin or GAZI_OPENAI_API_KEY")
+        return key
 
-        responses_api = web_search or bool(files)
-        url = OPENAI_RESPONSES_URL if responses_api else OPENAI_URL
+    @staticmethod
+    def _body(
+        model: str,
+        system: str,
+        user: str,
+        output: type[BaseModel],
+        temperature: float,
+        web_search: bool,
+        files: Sequence[tuple[str, str, bytes]],
+        responses_api: bool,
+    ) -> dict[str, Any]:
         schema = {"name": output.__name__, "schema": strict_schema(output), "strict": True}
         body: dict[str, Any]
         if responses_api:
@@ -145,15 +211,20 @@ class LlmClient:
             }
         if not model.startswith(("gpt-5", "o")):  # reasoning models only accept their default temperature
             body["temperature"] = temperature
+        return body
 
+    async def _send(
+        self, tenant_id: UUID, model: str, key: str, url: str, body: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """POST the body (or GET when there is none) and classify errors: retry later, or fail for good."""
         async with self._limits.slot(tenant_id, "openai"):
             try:
-                response = await self._http.post(
-                    url,
-                    json=body,
-                    headers={"Authorization": f"Bearer {key}"},
-                    timeout=httpx.Timeout(120, connect=10),
-                )
+                headers = {"Authorization": f"Bearer {key}"}
+                timeout = httpx.Timeout(120, connect=10)
+                if body is None:
+                    response = await self._http.get(url, headers=headers, timeout=timeout)
+                else:
+                    response = await self._http.post(url, json=body, headers=headers, timeout=timeout)
             except httpx.TimeoutException as exc:
                 log.warning("llm.timeout", model=model)
                 raise Retry(defer=20) from exc
@@ -168,8 +239,21 @@ class LlmClient:
         if response.status_code >= 400:
             log.error("llm.rejected", status=response.status_code, model=model, error_code="llm_rejected")
             raise JobFailed("llm_rejected", f"OpenAI returned {response.status_code}")
+        data: dict[str, Any] = response.json()
+        return data
 
-        data = response.json()
+    async def _finish(
+        self,
+        pool: asyncpg.Pool,
+        tenant_id: UUID,
+        data: dict[str, Any],
+        responses_api: bool,
+        output: type[T],
+        model: str,
+        ref_table: str,
+        ref_id: UUID | None,
+        job_id: str | None,
+    ) -> LlmResult:
         usage = data.get("usage") or {}
         # shortcut: web search calls are billed per search on top of tokens; cost_usd_est counts tokens only.
         prompt_tokens = int(usage.get("input_tokens" if responses_api else "prompt_tokens") or 0)

@@ -1,0 +1,481 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+
+import { api, errorMessage, uploadFile } from "@/lib/api";
+import { useWorkspace } from "@/lib/workspace";
+
+type Choice = { id: string; name: string };
+type Options = { hubspot_connected: boolean; suppliers: Choice[]; models: string[]; default_model: string };
+type Buyer = {
+  company: string;
+  city: string;
+  region: string;
+  country: string;
+  website: string;
+  why: string;
+  offer_first: string;
+  priority: "high" | "medium" | "low";
+  contact: string;
+  sources: string[];
+};
+type Summary = {
+  id: string;
+  supplier: Choice;
+  region: string;
+  status: "draft" | "queued" | "researching" | "done" | "failed";
+  buyers: number;
+  error_code: string | null;
+  created_at: string;
+};
+type Search = Summary & {
+  instructions: string;
+  max_results: number;
+  model: string;
+  summary: string | null;
+  results: Buyer[];
+  files: { id: string; name: string }[];
+  hubspot_list_id: string | null;
+};
+
+const STATUS: Record<Summary["status"], string> = {
+  draft: "Not started",
+  queued: "Waiting to start",
+  researching: "Researching…",
+  done: "Done",
+  failed: "Failed",
+};
+const running = (s: Summary) => s.status === "queued" || s.status === "researching";
+
+export default function BuyersPage() {
+  const { can, toast } = useWorkspace();
+  const [options, setOptions] = useState<Options | null>(null);
+  const [searches, setSearches] = useState<Summary[] | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setSearches(await api<Summary[]>("/v1/buyer-searches"));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    api<Options>("/v1/buyer-searches/options")
+      .then(setOptions)
+      .catch((e) => setError(errorMessage(e)));
+  }, [load]);
+
+  // Research runs in the background for several minutes; refresh while anything is running.
+  const anyRunning = searches?.some(running) ?? false;
+  useEffect(() => {
+    if (!anyRunning) return;
+    const timer = window.setInterval(() => void load(), 10000);
+    return () => window.clearInterval(timer);
+  }, [anyRunning, load]);
+
+  return (
+    <div className="page page-wide">
+      <header className="page-head">
+        <div>
+          <h1 className="title">Find buyers</h1>
+          <p className="lede">
+            Gazi reads the supplier&apos;s catalogues and searches the web for companies in a region that import or
+            would buy these products: import records, websites, directories and news. It takes 5 to 15 minutes.
+          </p>
+        </div>
+      </header>
+      {error && <p className="notice notice-error">{error}</p>}
+
+      {options && !options.hubspot_connected && (
+        <p className="notice notice-plain">Connect HubSpot in Settings first: suppliers come from your HubSpot lists.</p>
+      )}
+      {options?.hubspot_connected && can("member") && (
+        <NewSearch
+          options={options}
+          onStarted={async (id) => {
+            toast("Research started. You can leave this page; results appear here when they're ready.");
+            await load();
+            setOpenId(id);
+          }}
+        />
+      )}
+
+      <section className="section">
+        <div className="section-head">
+          <h2 className="section-title">Searches</h2>
+        </div>
+        {searches?.length === 0 && <p className="muted small">No searches yet.</p>}
+        {searches && searches.length > 0 && (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Supplier</th>
+                <th>Region</th>
+                <th>Status</th>
+                <th className="right">Buyers</th>
+                <th>Started</th>
+              </tr>
+            </thead>
+            <tbody>
+              {searches.map((s) => (
+                <SearchRow
+                  key={s.id}
+                  summary={s}
+                  open={openId === s.id}
+                  onToggle={() => setOpenId(openId === s.id ? null : s.id)}
+                />
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function NewSearch({ options, onStarted }: { options: Options; onStarted: (id: string) => Promise<void> }) {
+  const [supplier, setSupplier] = useState("");
+  const [region, setRegion] = useState("");
+  const [maxResults, setMaxResults] = useState(30);
+  const [model, setModel] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function start(event: FormEvent) {
+    event.preventDefault();
+    const chosen = options.suppliers.find((s) => s.id === supplier);
+    if (!chosen || !region.trim()) return setError("Choose a supplier and the region to search.");
+    setBusy(true);
+    setError(null);
+    try {
+      const search = await api<Search>("/v1/buyer-searches", {
+        method: "POST",
+        body: JSON.stringify({
+          supplier: chosen,
+          region: region.trim(),
+          max_results: maxResults,
+          instructions: instructions.trim(),
+          model: model || options.default_model,
+        }),
+      });
+      for (const file of files) {
+        await uploadFile(`/v1/buyer-searches/${search.id}/files?name=${encodeURIComponent(file.name)}`, file);
+      }
+      await api(`/v1/buyer-searches/${search.id}/start`, { method: "POST" });
+      setRegion("");
+      setInstructions("");
+      setFiles([]);
+      await onStarted(search.id);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2 className="section-title">New search</h2>
+      </div>
+      <form className="form" onSubmit={start} noValidate style={{ marginTop: 0, maxWidth: 820 }}>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="f-supplier">Supplier</label>
+            <select id="f-supplier" className="input select" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
+              <option value="">Choose</option>
+              {options.suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field" style={{ flex: 2 }}>
+            <label htmlFor="f-region">Region</label>
+            <input
+              id="f-region"
+              className="input"
+              placeholder="e.g. Illinois and nearby Midwest"
+              value={region}
+              maxLength={200}
+              onChange={(e) => setRegion(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="f-max">Up to how many buyers</label>
+            <input
+              id="f-max"
+              className="input"
+              type="number"
+              min={5}
+              max={50}
+              value={maxResults}
+              onChange={(e) => setMaxResults(Math.min(50, Math.max(5, Number(e.target.value) || 30)))}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="f-model">Model</label>
+            <select
+              id="f-model"
+              className="input select"
+              value={model || options.default_model}
+              onChange={(e) => setModel(e.target.value)}
+            >
+              {options.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                  {m === options.default_model ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor="f-files">Catalogues</label>
+          <input
+            id="f-files"
+            type="file"
+            accept="application/pdf,image/png,image/jpeg"
+            multiple
+            onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 3))}
+          />
+          <span className="hint">
+            {files.length ? files.map((f) => f.name).join(", ") : "PDF, PNG or JPEG; up to 3 files, 10 MB each."}
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="f-instructions">Extra instructions</label>
+          <textarea
+            id="f-instructions"
+            className="input textarea"
+            rows={3}
+            placeholder="Optional. e.g. Focus on distributors and Indian grocery chains; skip restaurants."
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+          />
+        </div>
+        {error && (
+          <p className="notice notice-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div>
+          <button className="btn btn-primary" type="submit" disabled={busy || !supplier || !region.trim()}>
+            {busy ? "Starting…" : "Start research"}
+          </button>
+          <p className="muted small" style={{ marginTop: 8 }}>
+            Uses your AI allowance and web searches. Contacts come only from public sources: check them before
+            outreach.
+          </p>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function SearchRow({ summary, open, onToggle }: { summary: Summary; open: boolean; onToggle: () => void }) {
+  return (
+    <>
+      <tr className={open ? "is-open" : undefined} onClick={onToggle} style={{ cursor: "pointer" }}>
+        <td>
+          <button type="button" className="link-button" aria-expanded={open}>
+            {summary.supplier.name}
+          </button>
+        </td>
+        <td>{summary.region}</td>
+        <td className="nowrap">
+          {STATUS[summary.status]}
+          {summary.status === "failed" && summary.error_code ? (
+            <span className="muted small"> ({summary.error_code})</span>
+          ) : null}
+        </td>
+        <td className="right num">{summary.status === "done" ? summary.buyers : ""}</td>
+        <td className="nowrap muted">{new Date(summary.created_at).toLocaleString()}</td>
+      </tr>
+      {open && (
+        <tr className="detail">
+          <td colSpan={5}>
+            <SearchDetail summary={summary} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function SearchDetail({ summary }: { summary: Summary }) {
+  const { can, toast } = useWorkspace();
+  const [search, setSearch] = useState<Search | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [listName, setListName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<Search>(`/v1/buyer-searches/${summary.id}`)
+      .then((s) => {
+        setSearch(s);
+        setPicked(s.results.map((_, i) => i));
+        setListName(`${s.supplier.name} - ${s.region} Buyer Prospects`.slice(0, 200));
+      })
+      .catch((e) => toast(errorMessage(e), "error"));
+  }, [summary.id, summary.status, toast]);
+
+  if (!search) return <p className="muted small">Loading…</p>;
+  if (running(search)) {
+    return (
+      <p className="muted small">
+        Researching the web for buyers. This usually takes 5 to 15 minutes; this page updates by itself.
+      </p>
+    );
+  }
+  if (search.status === "failed") {
+    return <p className="notice notice-error">The research didn&apos;t finish ({search.error_code}). Start a new search.</p>;
+  }
+
+  async function addToHubSpot() {
+    if (!search) return;
+    setBusy(true);
+    try {
+      const r = await api<{ list_id: string; created: number; existing: number }>(
+        `/v1/buyer-searches/${search.id}/hubspot`,
+        { method: "POST", body: JSON.stringify({ indexes: picked, list_name: listName.trim() }) },
+      );
+      toast(`Added to HubSpot: ${r.created} new, ${r.existing} already there, in the list “${listName.trim()}”.`);
+      setSearch({ ...search, hubspot_list_id: r.list_id });
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const all = picked.length === search.results.length;
+  return (
+    <div style={{ display: "grid", gap: 16, padding: "4px 0 20px" }}>
+      {search.summary && <p style={{ maxWidth: "80ch" }}>{search.summary}</p>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <button className="btn" type="button" onClick={() => setPicked(all ? [] : search.results.map((_, i) => i))}>
+          {all ? "Clear selection" : "Select all"}
+        </button>
+        <button className="btn" type="button" onClick={() => downloadCsv(search)}>
+          Download CSV
+        </button>
+        {can("member") && (
+          <>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 260 }}
+              aria-label="HubSpot list name"
+              value={listName}
+              maxLength={200}
+              onChange={(e) => setListName(e.target.value)}
+            />
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={busy || picked.length === 0 || !listName.trim()}
+              onClick={() => void addToHubSpot()}
+            >
+              {busy ? "Adding…" : `Add ${picked.length} to HubSpot`}
+            </button>
+          </>
+        )}
+      </div>
+      {search.hubspot_list_id && (
+        <p className="notice notice-plain">
+          Added to a HubSpot company list. Lists with “Buyer” in the name show up as buyers on your client links.
+        </p>
+      )}
+      <table className="table">
+        <thead>
+          <tr>
+            <th aria-label="Select" />
+            <th>Buyer</th>
+            <th>Why it fits</th>
+            <th>Offer first</th>
+            <th>Contact</th>
+            <th>Priority</th>
+          </tr>
+        </thead>
+        <tbody>
+          {search.results.map((b, i) => (
+            <tr key={i}>
+              <td>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${b.company}`}
+                  checked={picked.includes(i)}
+                  onChange={() => setPicked(picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i])}
+                />
+              </td>
+              <td>
+                <span className="row-name">{b.company}</span>
+                <span className="row-desc">{[b.city, b.region, b.country].filter(Boolean).join(", ")}</span>
+                {safeUrl(b.website) && (
+                  <a className="small" href={safeUrl(b.website)} target="_blank" rel="noopener noreferrer">
+                    {b.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+                  </a>
+                )}
+              </td>
+              <td style={{ maxWidth: 360 }}>
+                {b.why}
+                {b.sources.length > 0 && (
+                  <span className="row-desc">
+                    {b.sources.map((s, j) =>
+                      safeUrl(s) ? (
+                        <a key={j} href={safeUrl(s)} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>
+                          Source {j + 1}
+                        </a>
+                      ) : null,
+                    )}
+                  </span>
+                )}
+              </td>
+              <td style={{ maxWidth: 240 }}>{b.offer_first}</td>
+              <td style={{ maxWidth: 220, overflowWrap: "anywhere" }}>{b.contact}</td>
+              <td className="nowrap">{b.priority}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Model-written web addresses become links only when they're plain http(s) URLs.
+function safeUrl(value: string): string | undefined {
+  const v = value.trim();
+  if (!v) return undefined;
+  try {
+    const url = new URL(/^https?:\/\//i.test(v) ? v : `https://${v}`);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function downloadCsv(search: Search) {
+  const cols: (keyof Buyer)[] = ["company", "city", "region", "country", "website", "priority", "why", "offer_first", "contact", "sources"];
+  const cell = (v: unknown) => {
+    const text = Array.isArray(v) ? v.join(" ") : String(v ?? "");
+    const safe = /^[=+\-@]/.test(text) ? `'${text}` : text; // keep spreadsheets from running it as a formula
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const rows = [cols.join(","), ...search.results.map((b) => cols.map((c) => cell(b[c])).join(","))];
+  const url = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" }));
+  const a = Object.assign(document.createElement("a"), {
+    href: url,
+    download: `${search.supplier.name} - ${search.region} buyers.csv`.replace(/[\\/:*?"<>|]/g, "_"),
+  });
+  a.click();
+  URL.revokeObjectURL(url);
+}
