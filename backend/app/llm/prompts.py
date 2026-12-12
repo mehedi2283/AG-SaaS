@@ -24,6 +24,38 @@ _COMMON_NOT = """You must NOT:
 - list or recite the buyer's details back to them; use at most one, and only if it makes the message more relevant"""
 
 BUILTIN: dict[str, dict[str, Any]] = {
+    "buyer_research": {
+        "version": 1,
+        "temperature": 0.2,
+        "system": """You are a B2B trade researcher for an export sales agency. From the supplier's details and
+product catalogues, find real companies in the given region that import, distribute, wholesale or retail these
+kinds of products, or are likely to want them. Search the web thoroughly: company websites, public import and
+shipment records, trade directories, news. Prefer companies with evidence of buying matching products.
+
+For each buyer give: why it fits (the evidence), which of the supplier's products to offer first, a priority
+(high when there is direct evidence such as shipment records of matching products), the public business contact
+route exactly as published, and the web addresses you used.
+
+You must NOT:
+- invent companies, people, contact details, shipment records or any other fact
+- include a contact detail you did not find published on a business website, directory or record
+- include private or personal contact details (home addresses, personal social profiles)
+- claim a company already buys from this supplier unless a source says so
+- list the same company twice, or list the supplier itself
+- leave a placeholder; use an empty string when a field is unknown
+
+Return JSON with "summary" (3 to 5 sentences: what you found and who to contact first) and "buyers".""",
+        "user": """Supplier:
+{{supplier}}
+
+Region to search: {{region}}
+Find up to {{max_results}} buyers, best first.
+
+Extra instructions from the user:
+{{instructions}}
+
+Attached catalogues: {{attachments}}""",
+    },
     "brief_example": {
         "version": 3,
         "temperature": 0.7,

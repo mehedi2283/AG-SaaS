@@ -17,6 +17,7 @@ from app.api.v1 import (
     admin,
     billing,
     briefs,
+    buyer_searches,
     campaigns,
     generation,
     integrations,
@@ -155,6 +156,7 @@ def create_app(
         replies.router,
         reports.router,
         briefs.router,
+        buyer_searches.router,
     ):
         app.include_router(router, prefix="/v1")
     app.include_router(webhooks_router)

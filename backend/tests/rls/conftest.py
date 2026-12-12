@@ -308,4 +308,14 @@ def _seed_tenant(conn: psycopg.Connection, slug: str) -> TenantSeed:
         " values (%s, %s, %s, 'catalogue.pdf', 'application/pdf', 4, '\\x25504446') returning id",
         [tid, t.rows["brief_links"], t.rows["brief_submissions"]],
     )
+    t.rows["buyer_searches"] = ins(
+        'insert into public.buyer_searches (tenant_id, supplier, region, model) values (%s, \'{"id": "1"}\','
+        " 'Illinois', 'gpt-5.5') returning id",
+        [tid],
+    )
+    t.rows["buyer_search_files"] = ins(
+        "insert into public.buyer_search_files (tenant_id, search_id, name, content_type, size_bytes, data)"
+        " values (%s, %s, 'catalogue.pdf', 'application/pdf', 4, '\\x25504446') returning id",
+        [tid, t.rows["buyer_searches"]],
+    )
     return t

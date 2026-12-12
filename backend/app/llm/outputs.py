@@ -56,6 +56,26 @@ class BriefExample(_Out):
     findings: list[Finding]  # no length limit in the schema (strict mode); trimmed in code
 
 
+class BuyerProspect(_Out):
+    """One buyer found by research. Empty string when a field isn't known; never guessed."""
+
+    company: str
+    city: str
+    region: str  # state or province
+    country: str
+    website: str
+    why: str  # why it fits, with the evidence (import records, product lines, news)
+    offer_first: str  # which of the supplier's products to lead with
+    priority: Literal["high", "medium", "low"]
+    contact: str  # the public contact route as published: name and role, business email or phone
+    sources: list[str]  # web addresses the facts came from
+
+
+class BuyerResearch(_Out):
+    summary: str
+    buyers: list[BuyerProspect]  # no length limit in the schema (strict mode); capped in code
+
+
 class WeeklySummary(_Out):
     summary: str = Field(min_length=1, max_length=3000)
 
