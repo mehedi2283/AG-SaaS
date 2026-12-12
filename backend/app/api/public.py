@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 import asyncpg
 import httpx
 from fastapi import APIRouter, Depends, Request, status
 
-from app.api.deps import get_crypto, get_pool
+from app.api.deps import get_crypto, get_pool, get_queue
 from app.core.crypto import Crypto
 from app.core.errors import Unprocessable
+from app.db.tenant_tx import as_worker
 from app.domain.briefs import service
 from app.domain.briefs.schemas import (
     MAX_FILE_BYTES,
@@ -20,7 +23,10 @@ from app.domain.briefs.schemas import (
     InstantlyAccountIn,
     InstantlyAccountOut,
 )
+from app.domain.buyers import service as buyers
+from app.domain.buyers.schemas import AddToHubSpotIn, AddToHubSpotOut, SearchFileOut, SearchIn, SearchOut, SearchSummary
 from app.llm.client import LlmClient
+from app.queue import JobQueue
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -90,3 +96,68 @@ async def upload_file(
     if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES:
         raise Unprocessable("Files must be under 10 MB.", code="brief_file_too_large")
     return await service.upload_file(pool, token, name, await request.body())
+
+
+# ---- Find buyers on the client page: the same feature as /v1/buyer-searches, scoped to this link's searches ----
+
+
+@router.get("/brief/{token}/buyer-searches")
+async def list_buyer_searches(token: str, pool: asyncpg.Pool = Depends(get_pool)) -> list[SearchSummary]:
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    async with as_worker(pool, tenant_id) as conn:
+        return await buyers.list_searches(conn, link_id)
+
+
+@router.post("/brief/{token}/buyer-searches", status_code=status.HTTP_201_CREATED)
+async def create_buyer_search(
+    token: str, body: SearchIn, request: Request, pool: asyncpg.Pool = Depends(get_pool)
+) -> SearchOut:
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    async with as_worker(pool, tenant_id) as conn:
+        return await buyers.create_search(conn, None, request.app.state.settings, body, link_id)
+
+
+@router.get("/brief/{token}/buyer-searches/{search_id}")
+async def get_buyer_search(token: str, search_id: UUID, pool: asyncpg.Pool = Depends(get_pool)) -> SearchOut:
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    async with as_worker(pool, tenant_id) as conn:
+        return await buyers.get_search(conn, search_id, link_id)
+
+
+@router.post("/brief/{token}/buyer-searches/{search_id}/files", status_code=status.HTTP_201_CREATED)
+async def upload_buyer_search_file(
+    token: str, search_id: UUID, request: Request, name: str = "catalogue.pdf", pool: asyncpg.Pool = Depends(get_pool)
+) -> SearchFileOut:
+    if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES:
+        raise Unprocessable("Files must be under 10 MB.", code="file_too_large")
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    data = await request.body()
+    async with as_worker(pool, tenant_id) as conn:
+        return await buyers.upload_file(conn, search_id, name, data, link_id)
+
+
+@router.post("/brief/{token}/buyer-searches/{search_id}/start", status_code=status.HTTP_202_ACCEPTED)
+async def start_buyer_search(
+    token: str,
+    search_id: UUID,
+    request: Request,
+    pool: asyncpg.Pool = Depends(get_pool),
+    queue: JobQueue = Depends(get_queue),
+) -> SearchOut:
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    async with as_worker(pool, tenant_id) as conn:
+        return await buyers.start_search(conn, None, request.app.state.settings, queue, search_id, tenant_id, link_id)
+
+
+@router.post("/brief/{token}/buyer-searches/{search_id}/hubspot")
+async def add_buyer_search_to_hubspot(
+    token: str,
+    search_id: UUID,
+    body: AddToHubSpotIn,
+    pool: asyncpg.Pool = Depends(get_pool),
+    crypto: Crypto = Depends(get_crypto),
+    http: httpx.AsyncClient = Depends(get_http),
+) -> AddToHubSpotOut:
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    async with as_worker(pool, tenant_id) as conn:
+        return await buyers.add_to_hubspot(conn, None, pool, crypto, http, search_id, body, tenant_id, link_id)

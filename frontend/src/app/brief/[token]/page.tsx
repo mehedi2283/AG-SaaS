@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
+
+import { FindBuyers, type BuyersClient } from "@/components/buyers/FindBuyers";
 
 type Sender = "instantly" | "personal";
 type Choice = { id: string; name: string };
@@ -66,6 +68,27 @@ export default function CampaignBriefPage() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [tab, setTab] = useState<"setup" | "buyers">("setup");
+  const [buyersNotice, setBuyersNotice] = useState<{ message: string; tone: "done" | "error" } | null>(null);
+  // Find buyers through this link: the API scopes every search to the link that started it.
+  const buyersClient = useMemo<BuyersClient>(() => {
+    const send = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+      const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/buyer-searches${path}`, init);
+      if (!r.ok) throw new Error(await problem(r));
+      return (await r.json()) as T;
+    };
+    return {
+      get: (path) => send(path),
+      post: (path, body) =>
+        send(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+      upload: (path, file) =>
+        send(path, { method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" } }),
+    };
+  }, [token]);
 
   useEffect(() => {
     call(encodeURIComponent(token))
@@ -291,11 +314,31 @@ export default function CampaignBriefPage() {
       </header>
 
       <main className="brief">
+        <div className="tabs" role="tablist" aria-label="Client page" style={{ marginBottom: 28 }}>
+          {(
+            [
+              ["setup", "Campaign setup"],
+              ["buyers", "Find buyers"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              className="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div>
-          <h1 className="title">Set up your campaign</h1>
+          <h1 className="title">{tab === "setup" ? "Set up your campaign" : "Find buyers"}</h1>
           <p className="lede">
-            Tell Gazi who sends the emails, who they go to and how to write them. Then write an example on the right,
-            check it, and save.
+            {tab === "setup"
+              ? "Tell Gazi who sends the emails, who they go to and how to write them. Then write an example on the right, check it, and save."
+              : "Gazi reads the supplier's catalogues and searches the web for companies in a region that import or would buy these products: import records, websites, directories and news. It takes 5 to 15 minutes."}
           </p>
         </div>
         {!options.hubspot_connected && (
@@ -305,7 +348,37 @@ export default function CampaignBriefPage() {
           </p>
         )}
 
-        <form className="brief-grid" onSubmit={submit} noValidate>
+        {tab === "buyers" && (
+          <div style={{ marginTop: 28 }}>
+            {buyersNotice && (
+              <p
+                className={buyersNotice.tone === "error" ? "notice notice-error" : "notice notice-plain"}
+                role="status"
+                style={{ marginBottom: 20 }}
+              >
+                {buyersNotice.message}
+              </p>
+            )}
+            <FindBuyers
+              options={{
+                hubspot_connected: options.hubspot_connected,
+                suppliers: options.suppliers,
+                models: options.models,
+                default_model: options.default_model,
+              }}
+              client={buyersClient}
+              notify={(message, tone = "done") => setBuyersNotice({ message, tone })}
+              canEdit
+            />
+          </div>
+        )}
+
+        <form
+          className="brief-grid"
+          onSubmit={submit}
+          noValidate
+          style={tab === "setup" ? undefined : { display: "none" }} // kept mounted so the answers survive a tab switch
+        >
           <div className="brief-main">
             <section className="brief-card" aria-labelledby="s-sender">
               <h2 className="brief-step" id="s-sender">

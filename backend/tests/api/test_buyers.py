@@ -256,3 +256,33 @@ def test_domain_of() -> None:
     assert domain_of("https://www.Foo.com/about") == "foo.com"
     assert domain_of("harvestfoodgroup.com") == "harvestfoodgroup.com"
     assert domain_of("") == ""
+
+
+async def test_client_links_run_their_own_searches(fapi: tuple[Harness, Any, Any], seed: Seed) -> None:
+    h, ctx, _ = fapi
+    headers, tenant_id = await _workspace(h, seed)
+    links = [(await h.client.post("/v1/brief-links", json={"name": n}, headers=headers)).json() for n in ("A", "B")]
+    mine, other = (f"/public/brief/{lk['url_path'].removeprefix('/brief/')}/buyer-searches" for lk in links)
+
+    body = {"supplier": {"id": "2", "name": "Foodea"}, "region": "Illinois"}
+    r = await h.client.post(mine, json=body)
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]
+    assert (await h.client.post(f"{mine}/{sid}/files", params={"name": "c.pdf"}, content=PDF)).status_code == 201
+    r = await h.client.post(f"{mine}/{sid}/start")
+    assert r.status_code == 202 and r.json()["status"] == "queued" and h.queue.jobs[-1]["tenant_id"] == tenant_id
+
+    # Another link sees nothing of it; the workspace sees it in the app.
+    assert (await h.client.get(other)).json() == []
+    assert (await h.client.get(f"{other}/{sid}")).status_code == 404
+    assert (await h.client.post(f"{other}/{sid}/start")).status_code == 404
+    assert [s["id"] for s in (await h.client.get(mine)).json()] == [sid]
+    assert sid in [s["id"] for s in (await h.client.get("/v1/buyer-searches", headers=headers)).json()]
+
+    # The research and Add to HubSpot work the same from the link.
+    STATE["finished"] = True
+    await find_buyers(ctx, str(tenant_id), sid)
+    await find_buyers(ctx, str(tenant_id), sid)
+    assert (await h.client.get(f"{mine}/{sid}")).json()["buyers"] == 2
+    r = await h.client.post(f"{mine}/{sid}/hubspot", json={"indexes": [1], "list_name": "Foodea - IL Buyer Prospects"})
+    assert r.status_code == 200 and r.json()["list_id"] == "77"
