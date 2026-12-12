@@ -6,7 +6,7 @@ from uuid import UUID
 
 import asyncpg
 import httpx
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.api.deps import get_crypto, get_pool, get_queue
 from app.core.crypto import Crypto
@@ -161,3 +161,28 @@ async def add_buyer_search_to_hubspot(
     link_id, tenant_id, _ = await service._resolve(pool, token)
     async with as_worker(pool, tenant_id) as conn:
         return await buyers.add_to_hubspot(conn, None, pool, crypto, http, search_id, body, tenant_id, link_id)
+
+
+@router.post("/brief/{token}/buyer-searches/{search_id}/stop")
+async def stop_buyer_search(
+    token: str,
+    search_id: UUID,
+    pool: asyncpg.Pool = Depends(get_pool),
+    llm: LlmClient | None = Depends(get_llm),
+) -> SearchOut:
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    async with as_worker(pool, tenant_id) as conn:
+        return await buyers.stop_search(conn, None, llm, pool, search_id, tenant_id, link_id)
+
+
+@router.delete("/brief/{token}/buyer-searches/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_buyer_search(
+    token: str,
+    search_id: UUID,
+    pool: asyncpg.Pool = Depends(get_pool),
+    llm: LlmClient | None = Depends(get_llm),
+) -> Response:
+    link_id, tenant_id, _ = await service._resolve(pool, token)
+    async with as_worker(pool, tenant_id) as conn:
+        await buyers.delete_search(conn, None, llm, pool, search_id, tenant_id, link_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

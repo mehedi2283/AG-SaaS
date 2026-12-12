@@ -80,6 +80,8 @@ def _providers(request: httpx.Request) -> httpx.Response:
     if request.url.host == "api.openai.com":
         if request.method == "POST" and path == "/v1/responses":
             return httpx.Response(200, json={"id": "resp_1", "status": "queued"})
+        if path == "/v1/responses/resp_1/cancel":
+            return httpx.Response(200, json={"id": "resp_1", "status": "cancelled"})
         if path == "/v1/responses/resp_1":
             if not STATE.get("finished"):
                 return httpx.Response(200, json={"id": "resp_1", "status": "in_progress"})
@@ -146,6 +148,7 @@ async def fapi(settings: Settings, crypto: Crypto, dsn: str) -> AsyncIterator[tu
                     "llm": LlmClient(http, local, RateLimiter(FakeRedis()), crypto),
                     "job_id": "test-job",
                 }
+                app.state.llm = ctx["llm"]  # stop/delete cancel the research at OpenAI through it
                 yield Harness(client, queue, FakeAuthAdmin(), crypto, dsn), ctx, pool
     await pool.close()
 
@@ -286,3 +289,34 @@ async def test_client_links_run_their_own_searches(fapi: tuple[Harness, Any, Any
     assert (await h.client.get(f"{mine}/{sid}")).json()["buyers"] == 2
     r = await h.client.post(f"{mine}/{sid}/hubspot", json={"indexes": [1], "list_name": "Foodea - IL Buyer Prospects"})
     assert r.status_code == 200 and r.json()["list_id"] == "77"
+
+
+async def test_stop_and_delete(fapi: tuple[Harness, Any, Any], seed: Seed) -> None:
+    h, ctx, _ = fapi
+    headers, tenant_id = await _workspace(h, seed)
+    body = {"supplier": {"id": "2", "name": "Foodea"}, "region": "Illinois"}
+
+    sid = (await h.client.post("/v1/buyer-searches", json=body, headers=headers)).json()["id"]
+    r = await h.client.post(f"/v1/buyer-searches/{sid}/stop", headers=headers)
+    assert r.status_code == 422 and r.json()["error_code"] == "search_not_running"  # a draft isn't running
+    await h.client.post(f"/v1/buyer-searches/{sid}/start", headers=headers)
+    await find_buyers(ctx, str(tenant_id), sid)  # research started at OpenAI
+    r = await h.client.post(f"/v1/buyer-searches/{sid}/stop", headers=headers)
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert any(c.url.path == "/v1/responses/resp_1/cancel" for c in CALLS)
+    assert (await find_buyers(ctx, str(tenant_id), sid)) == {"skipped": "cancelled"}  # the poll chain ends
+
+    assert (await h.client.delete(f"/v1/buyer-searches/{sid}", headers=headers)).status_code == 204
+    assert (await h.client.get(f"/v1/buyer-searches/{sid}", headers=headers)).status_code == 404
+    assert (await find_buyers(ctx, str(tenant_id), sid)) == {"skipped": "missing"}
+
+    # From a client link: only its own searches.
+    links = [(await h.client.post("/v1/brief-links", json={"name": n}, headers=headers)).json() for n in ("A", "B")]
+    mine, other = (f"/public/brief/{lk['url_path'].removeprefix('/brief/')}/buyer-searches" for lk in links)
+    sid = (await h.client.post(mine, json=body)).json()["id"]
+    await h.client.post(f"{mine}/{sid}/start")
+    assert (await h.client.post(f"{other}/{sid}/stop")).status_code == 404
+    assert (await h.client.delete(f"{other}/{sid}")).status_code == 404
+    assert (await h.client.post(f"{mine}/{sid}/stop")).json()["status"] == "cancelled"
+    assert (await h.client.delete(f"{mine}/{sid}")).status_code == 204
+    assert (await h.client.get(mine)).json() == []

@@ -9,6 +9,7 @@ export type BuyersClient = {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
   upload<T>(path: string, file: File): Promise<T>;
+  del(path: string): Promise<void>;
 };
 type Env = { client: BuyersClient; notify: (message: string, tone?: "done" | "error") => void; canEdit: boolean };
 const EnvContext = createContext<Env | null>(null);
@@ -33,7 +34,7 @@ type Summary = {
   id: string;
   supplier: Choice;
   region: string;
-  status: "draft" | "queued" | "researching" | "done" | "failed";
+  status: "draft" | "queued" | "researching" | "done" | "failed" | "cancelled";
   buyers: number;
   error_code: string | null;
   created_at: string;
@@ -54,6 +55,7 @@ const STATUS: Record<Summary["status"], string> = {
   researching: "Researching…",
   done: "Done",
   failed: "Failed",
+  cancelled: "Stopped",
 };
 const running = (s: Summary) => s.status === "queued" || s.status === "researching";
 
@@ -124,6 +126,7 @@ function Searches({ options }: { options: Options | null }) {
                 <th>Status</th>
                 <th className="right">Buyers</th>
                 <th>Started</th>
+                <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -133,6 +136,7 @@ function Searches({ options }: { options: Options | null }) {
                   summary={s}
                   open={openId === s.id}
                   onToggle={() => setOpenId(openId === s.id ? null : s.id)}
+                  onChanged={load}
                 />
               ))}
             </tbody>
@@ -286,7 +290,35 @@ function NewSearch({ options, onStarted }: { options: Options; onStarted: (id: s
   );
 }
 
-function SearchRow({ summary, open, onToggle }: { summary: Summary; open: boolean; onToggle: () => void }) {
+function SearchRow({
+  summary,
+  open,
+  onToggle,
+  onChanged,
+}: {
+  summary: Summary;
+  open: boolean;
+  onToggle: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const { client, notify, canEdit } = useEnv();
+  const [busy, setBusy] = useState(false);
+
+  async function act(event: React.MouseEvent, ask: string, run: () => Promise<unknown>, done: string) {
+    event.stopPropagation(); // the row itself opens the search
+    if (!window.confirm(ask)) return;
+    setBusy(true);
+    try {
+      await run();
+      notify(done);
+      await onChanged();
+    } catch (e) {
+      notify(errorMessage(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <tr className={open ? "is-open" : undefined} onClick={onToggle} style={{ cursor: "pointer" }}>
@@ -304,10 +336,48 @@ function SearchRow({ summary, open, onToggle }: { summary: Summary; open: boolea
         </td>
         <td className="right num">{summary.status === "done" ? summary.buyers : ""}</td>
         <td className="nowrap muted">{new Date(summary.created_at).toLocaleString()}</td>
+        <td className="right nowrap">
+          {canEdit && running(summary) && (
+            <button
+              type="button"
+              className="btn btn-quiet"
+              disabled={busy}
+              onClick={(e) =>
+                void act(
+                  e,
+                  "Stop this search? The research stops and isn't charged any further.",
+                  () => client.post(`/${summary.id}/stop`),
+                  "Search stopped",
+                )
+              }
+            >
+              Stop
+            </button>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              className="btn btn-quiet btn-danger"
+              disabled={busy}
+              onClick={(e) =>
+                void act(
+                  e,
+                  running(summary)
+                    ? "Delete this search? It's still running: it will be stopped and its results thrown away."
+                    : "Delete this search and its results? Buyers already added to HubSpot stay there.",
+                  () => client.del(`/${summary.id}`),
+                  "Search deleted",
+                )
+              }
+            >
+              Delete
+            </button>
+          )}
+        </td>
       </tr>
       {open && (
         <tr className="detail">
-          <td colSpan={5}>
+          <td colSpan={6}>
             <SearchDetail summary={summary} />
           </td>
         </tr>
@@ -341,6 +411,9 @@ function SearchDetail({ summary }: { summary: Summary }) {
         Researching the web for buyers. This usually takes 5 to 15 minutes; this page updates by itself.
       </p>
     );
+  }
+  if (search.status === "cancelled") {
+    return <p className="muted small">This search was stopped before it finished.</p>;
   }
   if (search.status === "failed") {
     return <p className="notice notice-error">The research didn&apos;t finish ({search.error_code}). Start a new search.</p>;

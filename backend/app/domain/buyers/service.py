@@ -37,6 +37,7 @@ from app.domain.buyers.schemas import (
 )
 from app.domain.integrations.secrets import provider_config
 from app.domain.tenants.service import resolve_ai_settings
+from app.llm.client import LlmClient
 from app.providers.http import ProviderError
 from app.providers.hubspot import HubSpotClient
 from app.queue import QUEUE_LLM, JobQueue
@@ -204,6 +205,53 @@ async def start_search(
     await queue.enqueue("find_buyers", tenant_id, str(search_id), job_id=f"buyers:{search_id}", queue=QUEUE_LLM)
     await _audit(conn, ctx, "buyer_search.started", search_id)
     return await get_search(conn, search_id, link_id)
+
+
+async def stop_search(
+    conn: asyncpg.Connection,
+    ctx: TenantContext | None,
+    llm: LlmClient | None,
+    pool: asyncpg.Pool,
+    search_id: UUID,
+    tenant_id: UUID,
+    link_id: UUID | None = None,
+) -> SearchOut:
+    """Stops a running search here and at OpenAI (so it costs nothing more)."""
+    await get_search(conn, search_id, link_id)  # 404 unless this caller may see it
+    response_id = await conn.fetchval(
+        "update public.buyer_searches set status = 'cancelled' where id = $1"
+        " and status in ('queued', 'researching') returning coalesce(response_id, '')",
+        search_id,
+    )
+    if response_id is None:
+        raise Unprocessable("This search isn't running.", code="search_not_running")
+    if response_id and llm is not None:
+        await llm.cancel_research(pool, tenant_id, response_id)
+    await _audit(conn, ctx, "buyer_search.stopped", search_id)
+    return await get_search(conn, search_id, link_id)
+
+
+async def delete_search(
+    conn: asyncpg.Connection,
+    ctx: TenantContext | None,
+    llm: LlmClient | None,
+    pool: asyncpg.Pool,
+    search_id: UUID,
+    tenant_id: UUID,
+    link_id: UUID | None = None,
+) -> None:
+    """Deletes a search and its catalogues; a running one is stopped at OpenAI first."""
+    row = await conn.fetchrow(
+        "delete from public.buyer_searches where id = $1 and ($2::uuid is null or link_id = $2)"
+        " returning status, response_id",
+        search_id,
+        link_id,
+    )
+    if row is None:
+        raise NotFound("There's no such search.", code="not_found")
+    if row["status"] in ("queued", "researching") and row["response_id"] and llm is not None:
+        await llm.cancel_research(pool, tenant_id, row["response_id"])
+    await _audit(conn, ctx, "buyer_search.deleted", search_id)
 
 
 def domain_of(website: str) -> str:

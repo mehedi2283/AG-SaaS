@@ -6,10 +6,10 @@ from uuid import UUID
 
 import asyncpg
 import httpx
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.api.deps import get_crypto, get_pool, get_queue, tenant_db
-from app.api.public import get_http
+from app.api.public import get_http, get_llm
 from app.core.auth import TenantContext, current_tenant, require_role
 from app.core.config import Settings, app_settings
 from app.core.crypto import Crypto
@@ -25,6 +25,7 @@ from app.domain.buyers.schemas import (
     SearchOut,
     SearchSummary,
 )
+from app.llm.client import LlmClient
 from app.queue import JobQueue
 
 router = APIRouter(prefix="/buyer-searches", tags=["buyers"])
@@ -105,3 +106,27 @@ async def add_to_hubspot(
 ) -> AddToHubSpotOut:
     """Adds the chosen buyers to HubSpot as companies in a new company list."""
     return await service.add_to_hubspot(conn, ctx, pool, crypto, http, search_id, body, ctx.tenant_id)
+
+
+@router.post("/{search_id}/stop")
+async def stop_search(
+    search_id: UUID,
+    ctx: TenantContext = Depends(require_role("member")),
+    conn: asyncpg.Connection = Depends(tenant_db),
+    pool: asyncpg.Pool = Depends(get_pool),
+    llm: LlmClient | None = Depends(get_llm),
+) -> SearchOut:
+    """Stops a running search (and the research at OpenAI)."""
+    return await service.stop_search(conn, ctx, llm, pool, search_id, ctx.tenant_id)
+
+
+@router.delete("/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_search(
+    search_id: UUID,
+    ctx: TenantContext = Depends(require_role("member")),
+    conn: asyncpg.Connection = Depends(tenant_db),
+    pool: asyncpg.Pool = Depends(get_pool),
+    llm: LlmClient | None = Depends(get_llm),
+) -> Response:
+    await service.delete_search(conn, ctx, llm, pool, search_id, ctx.tenant_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

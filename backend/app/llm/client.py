@@ -160,6 +160,23 @@ class LlmClient:
             raise JobFailed("llm_research_failed", f"OpenAI research ended as {status}")
         return await self._finish(pool, tenant_id, data, True, output, model, ref_table, ref_id, job_id)
 
+    async def cancel_research(self, pool: asyncpg.Pool, tenant_id: UUID, response_id: str) -> None:
+        """Stops a background research run so it costs nothing more. Best effort: a failure is only logged."""
+        async with as_worker(pool, tenant_id) as conn:
+            key = await self._api_key(conn)
+        if key is None:
+            return
+        try:
+            r = await self._http.post(
+                f"{OPENAI_RESPONSES_URL}/{response_id}/cancel",
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=httpx.Timeout(20, connect=10),
+            )
+            if r.status_code >= 400:
+                log.warning("llm.cancel_rejected", status=r.status_code, error_code="llm_cancel_failed")
+        except httpx.HTTPError as exc:
+            log.warning("llm.cancel_failed", error_type=type(exc).__name__, error_code="llm_cancel_failed")
+
     async def _preflight(self, pool: asyncpg.Pool, tenant_id: UUID) -> str:
         # Short transactions only: no DB transaction stays open during the (slow) model call, and the usage row is
         # committed even if the caller's own work fails afterwards.

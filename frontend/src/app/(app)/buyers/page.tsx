@@ -16,6 +16,7 @@ export default function BuyersPage() {
       get: (path) => api(`${BASE}${path}`),
       post: (path, body) => api(`${BASE}${path}`, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }),
       upload: (path, file) => uploadFile(`${BASE}${path}`, file),
+      del: (path) => api(`${BASE}${path}`, { method: "DELETE" }),
     }),
     [],
   );
