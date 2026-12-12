@@ -87,6 +87,12 @@ export default function CampaignBriefPage() {
         }),
       upload: (path, file) =>
         send(path, { method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" } }),
+      del: async (path) => {
+        const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/buyer-searches${path}`, {
+          method: "DELETE",
+        });
+        if (!r.ok) throw new Error(await problem(r));
+      },
     };
   }, [token]);
 

@@ -61,7 +61,7 @@ async def find_buyers(ctx: dict[str, Any], tenant_id: UUID, search_id: str) -> d
             " prompt_version from public.buyer_searches where id = $1",
             sid,
         )
-    if row is None or row["status"] in ("draft", "done", "failed"):
+    if row is None or row["status"] in ("draft", "done", "failed", "cancelled"):
         return {"skipped": row["status"] if row else "missing"}
 
     if row["status"] == "queued" or row["response_id"] is None:
@@ -165,14 +165,17 @@ async def _start(ctx: dict[str, Any], tenant_id: UUID, sid: UUID, row: Any) -> d
         await _fail(ctx, tenant_id, sid, exc.error_code)
         raise
     async with as_worker(ctx["pool"], tenant_id) as conn:
-        await conn.execute(
+        saved = await conn.fetchval(
             "update public.buyer_searches set response_id = $1, prompt_template_id = $2, prompt_version = $3"
-            " where id = $4",
+            " where id = $4 and status = 'researching' returning id",
             response_id,
             prompt.id,
             prompt.version,
             sid,
         )
+    if saved is None:  # stopped or deleted while the research was starting: don't let it run on, paid
+        await llm.cancel_research(ctx["pool"], tenant_id, response_id)
+        return {"skipped": "stopped"}
     await _poll_later(ctx, tenant_id, sid, 0)
     log.info("buyers.research_started", search_id=str(sid), files=len(files))
     return {"started": response_id}

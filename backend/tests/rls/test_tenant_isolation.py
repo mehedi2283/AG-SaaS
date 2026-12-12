@@ -908,3 +908,24 @@ def test_stalled_buyer_searches_are_picked_up(conn: psycopg.Connection, seed: Se
         assert ("buyer_search", search) in kinds
     finally:
         conn.execute("rollback")
+
+
+def test_members_stop_and_delete_searches_in_their_workspace_only(conn: psycopg.Connection, seed: Seed) -> None:
+    search = seed.a.rows["buyer_searches"]
+    running = [f"update public.buyer_searches set status = 'researching' where id = '{search}'"]
+    with as_user(conn, seed.a.users["member"], seed.a.id, setup=running) as c:
+        c.execute("update public.buyer_searches set status = 'cancelled' where id = %s", [search])
+        assert scalar(c, "select status from public.buyer_searches where id = %s", [search]) == "cancelled"
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        with pytest.raises(errors.InsufficientPrivilege):  # a draft isn't running: nothing to stop
+            c.execute("update public.buyer_searches set status = 'cancelled' where id = %s", [search])
+    with as_user(conn, seed.a.users["member"], seed.a.id) as c:
+        c.execute("delete from public.buyer_searches where id = %s", [search])
+        assert scalar(c, "select count(*) from public.buyer_search_files where search_id = %s", [search]) == 0
+    with as_user(conn, seed.a.users["viewer"], seed.a.id) as c:
+        c.execute("delete from public.buyer_searches where id = %s", [search])  # viewers: no-op under RLS
+        assert scalar(c, "select count(*) from public.buyer_searches where id = %s", [search]) == 1
+    with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+        c.execute("delete from public.buyer_searches where id = %s", [seed.b.rows["buyer_searches"]])
+    with as_worker(conn, seed.b.id) as c:
+        assert scalar(c, "select count(*) from public.buyer_searches") == 1  # B's search untouched
