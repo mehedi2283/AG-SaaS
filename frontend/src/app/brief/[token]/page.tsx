@@ -20,6 +20,8 @@ type Options = {
   gmail_accounts: string[];
 };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// shortcut: Find buyers is hidden on client links for now (owner's call); set to true to show the tab again.
+const SHOW_FIND_BUYERS = false;
 
 // No sign-in here: the secret link itself is the access. The API resolves it to the workspace.
 async function call(path: string, init?: RequestInit): Promise<Response> {
@@ -320,6 +322,7 @@ export default function CampaignBriefPage() {
       </header>
 
       <main className="brief">
+        {SHOW_FIND_BUYERS && (
         <div className="tabs" role="tablist" aria-label="Client page" style={{ marginBottom: 28 }}>
           {(
             [
@@ -339,6 +342,7 @@ export default function CampaignBriefPage() {
             </button>
           ))}
         </div>
+        )}
         <div>
           <h1 className="title">{tab === "setup" ? "Set up your campaign" : "Find buyers"}</h1>
           <p className="lede">
