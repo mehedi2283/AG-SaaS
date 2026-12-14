@@ -20,8 +20,8 @@ type Options = {
   gmail_accounts: string[];
 };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-// shortcut: Find buyers is hidden on client links for now (owner's call); set to true to show the tab again.
-const SHOW_FIND_BUYERS = false;
+// Set to false to hide the Find buyers tab on client links (the feature stays in the app).
+const SHOW_FIND_BUYERS = true;
 
 // No sign-in here: the secret link itself is the access. The API resolves it to the workspace.
 async function call(path: string, init?: RequestInit): Promise<Response> {
