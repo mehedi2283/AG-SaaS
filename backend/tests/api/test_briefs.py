@@ -264,7 +264,7 @@ async def test_example_is_written_from_both_companies_and_the_prompt(bapi: Harne
     assert r.json()["findings"] == [
         {"fact": "Foodco opened 12 stores in 2026.", "source": "https://foodco.example/news"}
     ]
-    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 3
+    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 4
     assert len(llm.calls) == 2 and "broke these rules" in llm.calls[1]["user"]
     user = llm.calls[0]["user"]
     assert "Mention our organic range." in user and "name: Jindal Home" in user
@@ -293,7 +293,7 @@ async def test_uploads_are_checked_and_kept_with_the_answer(bapi: Harness, seed:
     up = f"/public/brief/{token}/files"
     r = await bapi.client.post(up, params={"name": "notes.exe"}, content=b"MZ\x90 not a pdf")
     assert r.status_code == 422 and r.json()["error_code"] == "brief_file_type"
-    r = await bapi.client.post(up, params={"name": "big.pdf"}, content=b"%PDF" + b"x" * (10 * 1024 * 1024))
+    r = await bapi.client.post(up, params={"name": "big.pdf"}, content=b"%PDF" + b"x" * (25 * 1024 * 1024))
     assert r.status_code == 422 and r.json()["error_code"] == "brief_file_too_large"
     r = await bapi.client.post(up, params={"name": "../Catalogue.pdf"}, content=PDF)
     assert r.status_code == 201, r.text
@@ -348,7 +348,7 @@ async def test_research_and_files_go_to_openai_responses(
     }
     r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 3
+    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 4
     assert r.json()["findings"][0]["source"] == "https://foodco.example/about"
     assert "findings" in sent_schema(OPENAI_BODIES[0])
     sent = OPENAI_BODIES[0]
@@ -378,3 +378,58 @@ async def test_the_client_picks_the_model_from_the_allowed_list(bapi: Harness, s
     assert llm.calls[0]["model"] == settings.allowed_models[-1]
     r = await bapi.client.post(f"/public/brief/{token}/example", json={**body, "model": "gpt-9-ultra"})
     assert r.status_code == 422 and r.json()["error_code"] == "model_not_allowed" and len(llm.calls) == 1
+
+
+PNG = b"\x89PNG\r\n banner"
+
+
+async def test_banners_are_public_images_and_examples_can_be_revised(bapi: Harness, seed: Seed) -> None:
+    _, token = await _link(bapi, seed)
+    up = f"/public/brief/{token}/files"
+    r = await bapi.client.post(up, params={"name": "c.pdf", "purpose": "banner"}, content=PDF)
+    assert r.status_code == 422 and r.json()["error_code"] == "banner_not_image"
+    banner = (await bapi.client.post(up, params={"name": "Amritsari.png", "purpose": "banner"}, content=PNG)).json()
+    catalogue = (await bapi.client.post(up, params={"name": "Catalogue.pdf"}, content=PDF)).json()
+    assert banner["purpose"] == "banner" and banner["url"].startswith("/api/public/files/")
+    assert catalogue["purpose"] == "reference" and catalogue["url"] is None
+
+    # The banner is served publicly (email clients fetch it); nothing else is.
+    r = await bapi.client.get(banner["url"].removeprefix("/api"))
+    assert r.status_code == 200 and r.content == PNG and r.headers["content-type"] == "image/png"
+    assert (await bapi.client.get("/public/files/" + "x" * 43)).status_code == 404
+
+    llm = FakeLlm(
+        ("Spice", "Hello, we make spice blends. Could I send our catalogue?"),
+        ("Spice", "Hello, we make organic spice blends. Could I send our catalogue?"),
+    )
+    bapi.app.state.llm = llm  # type: ignore[attr-defined]
+    body = {
+        "supplier_id": "2",
+        "buyer_id": "1",
+        "prompt": "Use the banner.",
+        "file_ids": [banner["id"], catalogue["id"]],
+    }
+    assert (await bapi.client.post(f"/public/brief/{token}/example", json=body)).status_code == 200
+    first = llm.calls[0]["user"]
+    assert "Amritsari.png (banner image" in first and "Catalogue.pdf (read it" in first
+    assert "Revision: none" in first
+    assert [f[0] for f in llm.calls[0]["files"]] == ["Amritsari.png", "Catalogue.pdf"]  # the AI still sees the banner
+
+    revise = {**body, "previous": "Subject: Spice\n\nHello, we make spice blends.", "changes": "Mention organic."}
+    r = await bapi.client.post(f"/public/brief/{token}/example", json=revise)
+    assert r.status_code == 200 and "organic" in r.json()["body"]
+    second = llm.calls[1]["user"]
+    assert "Hello, we make spice blends." in second and "Mention organic." in second
+
+
+async def test_files_too_big_for_the_ai_together_are_refused(bapi: Harness, seed: Seed) -> None:
+    _, token = await _link(bapi, seed)
+    big = b"%PDF" + b"x" * (16 * 1024 * 1024)
+    ids = [
+        (await bapi.client.post(f"/public/brief/{token}/files", params={"name": f"{i}.pdf"}, content=big)).json()["id"]
+        for i in range(2)
+    ]
+    bapi.app.state.llm = FakeLlm()  # type: ignore[attr-defined]
+    body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Hi", "file_ids": ids}
+    r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
+    assert r.status_code == 422 and r.json()["error_code"] == "files_too_large_for_ai"

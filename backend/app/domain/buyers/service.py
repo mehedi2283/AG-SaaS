@@ -23,9 +23,8 @@ from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
 from app.domain.billing.service import ensure_access, ensure_token_budget
 from app.domain.briefs import service as briefs
-from app.domain.briefs.schemas import Choice
+from app.domain.briefs.schemas import MAX_AI_BYTES, MAX_FILE_BYTES, Choice
 from app.domain.buyers.schemas import (
-    MAX_FILE_BYTES,
     MAX_FILES,
     AddToHubSpotIn,
     AddToHubSpotOut,
@@ -156,7 +155,7 @@ async def upload_file(
 ) -> SearchFileOut:
     """A catalogue for a draft search. The type comes from the file's own first bytes."""
     if not data or len(data) > MAX_FILE_BYTES:
-        raise Unprocessable("Files must be under 10 MB.", code="file_too_large")
+        raise Unprocessable("Files must be under 25 MB.", code="file_too_large")
     content_type = next((t for magic, t in briefs._FILE_TYPES.items() if data.startswith(magic)), None)
     if content_type is None:
         raise Unprocessable("Upload a PDF, PNG or JPEG file.", code="file_type")
@@ -190,6 +189,15 @@ async def start_search(
     link_id: UUID | None = None,
 ) -> SearchOut:
     await get_search(conn, search_id, link_id)  # 404 unless this caller may see it
+    total = await conn.fetchval(
+        "select coalesce(sum(size_bytes), 0) from public.buyer_search_files where search_id = $1", search_id
+    )
+    if total > MAX_AI_BYTES:
+        raise Unprocessable(
+            f"The catalogues add up to more than {MAX_AI_BYTES // (1024 * 1024)} MB, more than the AI can read at once."
+            " Remove one or use a smaller version.",
+            code="files_too_large_for_ai",
+        )
     await ensure_access(conn, settings)
     await ensure_token_budget(conn, settings, worker=ctx is None)
     today = await conn.fetchval(

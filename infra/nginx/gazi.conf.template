@@ -47,16 +47,16 @@ server {
     proxy_read_timeout 300s;
     proxy_pass http://api:8000/v1/lead-imports;
   }
-  # Client page (/brief/<token>): file uploads up to 10 MB, and "Research online" examples can take a minute.
+  # Client page (/brief/<token>): file uploads up to 25 MB, and "Research online" examples can take a minute.
   location /api/public/brief/ {
-    client_max_body_size 11m;
+    client_max_body_size 26m;
     limit_req zone=api burst=20 nodelay;
     proxy_read_timeout 180s;
     proxy_pass http://api:8000/public/brief/;
   }
-  # Find buyers: catalogue uploads up to 10 MB.
+  # Find buyers: catalogue uploads up to 25 MB.
   location ~ ^/api/(v1/buyer-searches/[^/]+/files)$ {
-    client_max_body_size 11m;
+    client_max_body_size 26m;
     limit_req zone=api burst=10 nodelay;
     proxy_pass http://api:8000/$1$is_args$args;
   }

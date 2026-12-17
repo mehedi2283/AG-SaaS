@@ -7,8 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 _EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
-MAX_FILES = 3  # per answer
-MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_FILES = 5  # per answer
+MAX_FILE_BYTES = 25 * 1024 * 1024
+MAX_AI_BYTES = 30 * 1024 * 1024  # all files sent to the model in one request (OpenAI caps a request near 32 MB)
 
 
 class BriefLinkIn(BaseModel):
@@ -62,6 +63,7 @@ class BriefIn(BaseModel):
     example: str = Field(min_length=1, max_length=10000)  # written with "Write example" and checked by the client
     file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
     model: str | None = Field(default=None, max_length=60)  # the model the example was written with
+    revisions: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=30)
 
 
 class InstantlyAccountIn(BaseModel):
@@ -82,6 +84,8 @@ class ExampleIn(BaseModel):
     research: bool = False  # let the model search the web as well as use HubSpot
     model: str | None = Field(default=None, max_length=60)  # one of BriefOptions.models; None = workspace default
     file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
+    previous: str | None = Field(default=None, max_length=10000)  # the example to revise...
+    changes: str | None = Field(default=None, max_length=2000)  # ...with these requested changes
 
 
 class FindingOut(BaseModel):
@@ -101,6 +105,8 @@ class BriefFileOut(BaseModel):
     name: str
     content_type: str
     size_bytes: int
+    purpose: Literal["reference", "banner"] = "reference"
+    url: str | None = None  # banners only: the public image address used in the email
 
 
 class BriefSubmissionOut(BaseModel):

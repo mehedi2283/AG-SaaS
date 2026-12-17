@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import secrets
 import time
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import asyncpg
@@ -21,6 +21,7 @@ from app.core.errors import NotFound, ServiceUnavailable, Unprocessable
 from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
 from app.domain.briefs.schemas import (
+    MAX_AI_BYTES,
     MAX_FILE_BYTES,
     BriefFileOut,
     BriefIn,
@@ -99,7 +100,9 @@ async def list_submissions(conn: asyncpg.Connection, link_id: UUID | None) -> li
         """
         select s.id, s.link_id, s.payload, s.created_at,
                coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name,
-                                 'content_type', f.content_type, 'size_bytes', f.size_bytes) order by f.created_at)
+                                 'content_type', f.content_type, 'size_bytes', f.size_bytes, 'purpose', f.purpose,
+                                 'url', case when f.public_token is not null
+                                             then '/api/public/files/' || f.public_token end) order by f.created_at)
                            from public.brief_files f where f.submission_id = s.id), '[]') as files
           from public.brief_submissions s
          where $1::uuid is null or s.link_id = $1 order by s.created_at desc limit 100
@@ -328,7 +331,19 @@ async def example(
             "instructions": body.prompt.strip(),
             "supplier": _describe(supplier),
             "buyer": _describe(buyer),
-            "attachments": ", ".join(name for name, _, _ in files) or "none",
+            "attachments": "; ".join(
+                f"{name} (banner image: the system shows it at the top of the email; do not describe or mention it)"
+                if purpose == "banner"
+                else f"{name} (read it and use what helps)"
+                for name, _, _, purpose in files
+            )
+            or "none",
+            "revision": (
+                f"Here is the current draft:\n---\n{body.previous.strip()}\n---\nRewrite it with these changes, and"
+                f" keep everything else that works: {body.changes.strip()}"
+                if body.previous and body.changes
+                else "none: write a new email"
+            ),
             "research": "yes: search the web as described above" if body.research else "no: use only what is given",
         }
     )
@@ -348,7 +363,7 @@ async def example(
                 ref_id=link_id,
                 job_id=None,
                 web_search=body.research,
-                files=files,
+                files=[(name, content_type, data) for name, content_type, data, _ in files],
             )
         except Retry as exc:
             raise ServiceUnavailable("Gazi's AI is busy. Try again in a minute.", code="llm_busy") from exc
@@ -372,14 +387,20 @@ _UPLOADS_PER_HOUR = 30  # per link
 _FILE_TYPES = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 
 
-async def upload_file(pool: asyncpg.Pool, token: str, name: str, data: bytes) -> BriefFileOut:
+async def upload_file(
+    pool: asyncpg.Pool, token: str, name: str, data: bytes, purpose: Literal["reference", "banner"] = "reference"
+) -> BriefFileOut:
     """Stores an upload for this link. The type comes from the file's own first bytes, not the client's claim."""
     link_id, tenant_id, _ = await _resolve(pool, token)
     if not data or len(data) > MAX_FILE_BYTES:
-        raise Unprocessable("Files must be under 10 MB.", code="brief_file_too_large")
+        raise Unprocessable("Files must be under 25 MB.", code="brief_file_too_large")
     content_type = next((t for magic, t in _FILE_TYPES.items() if data.startswith(magic)), None)
     if content_type is None:
         raise Unprocessable("Upload a PDF, PNG or JPEG file.", code="brief_file_type")
+    if purpose == "banner" and content_type == "application/pdf":
+        raise Unprocessable("A banner must be a PNG or JPEG image.", code="banner_not_image")
+    # A banner is shown in the email, so it gets a public address; the long random token is the only way to it.
+    public_token = secrets.token_urlsafe(32) if purpose == "banner" else None
     name = (name.strip().replace("/", "_").replace("\\", "_") or "file")[:200]
     async with as_worker(pool, tenant_id) as conn:
         recent = await conn.fetchval(
@@ -389,26 +410,56 @@ async def upload_file(pool: asyncpg.Pool, token: str, name: str, data: bytes) ->
         if recent >= _UPLOADS_PER_HOUR:
             raise Unprocessable("Too many uploads from this link. Try again later.", code="brief_rate_limited")
         file_id = await conn.fetchval(
-            "insert into public.brief_files (link_id, name, content_type, size_bytes, data)"
-            " values ($1, $2, $3, $4, $5) returning id",
+            "insert into public.brief_files (link_id, name, content_type, size_bytes, data, purpose, public_token)"
+            " values ($1, $2, $3, $4, $5, $6, $7) returning id",
             link_id,
             name,
             content_type,
             len(data),
             data,
+            purpose,
+            public_token,
         )
-    log.info("brief.file_uploaded", link_id=str(link_id), content_type=content_type, size_bytes=len(data))
-    return BriefFileOut(id=file_id, name=name, content_type=content_type, size_bytes=len(data))
+    log.info(
+        "brief.file_uploaded", link_id=str(link_id), content_type=content_type, size_bytes=len(data), purpose=purpose
+    )
+    return BriefFileOut(
+        id=file_id,
+        name=name,
+        content_type=content_type,
+        size_bytes=len(data),
+        purpose=purpose,
+        url=f"/api/public/files/{public_token}" if public_token else None,
+    )
 
 
-async def _link_files(conn: asyncpg.Connection, link_id: UUID, file_ids: list[UUID]) -> list[tuple[str, str, bytes]]:
+async def public_file(pool: asyncpg.Pool, token: str) -> tuple[str, str, bytes]:
+    """A banner image by its public token (for the email body)."""
+    async with as_worker(pool, None) as conn:
+        row = await conn.fetchrow("select name, content_type, data from app.public_file($1)", token)
+    if row is None:
+        raise NotFound("That file doesn't exist.", code="not_found")
+    return row["name"], row["content_type"], bytes(row["data"])
+
+
+async def _link_files(
+    conn: asyncpg.Connection, link_id: UUID, file_ids: list[UUID]
+) -> list[tuple[str, str, bytes, str]]:
+    """(name, content type, bytes, purpose) for these files of this link."""
     if not file_ids:
         return []
     rows = await conn.fetch(
-        "select name, content_type, data from public.brief_files where link_id = $1 and id = any($2::uuid[])",
+        "select name, content_type, data, purpose from public.brief_files"
+        " where link_id = $1 and id = any($2::uuid[]) order by created_at",
         link_id,
         file_ids,
     )
     if len(rows) != len(set(file_ids)):
         raise Unprocessable("A file is missing. Upload it again.", code="brief_file_missing")
-    return [(r["name"], r["content_type"], bytes(r["data"])) for r in rows]
+    if sum(len(r["data"]) for r in rows) > MAX_AI_BYTES:
+        raise Unprocessable(
+            f"These files add up to more than {MAX_AI_BYTES // (1024 * 1024)} MB, more than the AI can read at once."
+            " Remove one or use a smaller version.",
+            code="files_too_large_for_ai",
+        )
+    return [(r["name"], r["content_type"], bytes(r["data"]), r["purpose"]) for r in rows]

@@ -458,6 +458,10 @@ label.btn.is-busy { opacity: 0.55; pointer-events: none; }
   background: var(--violet-wash); color: var(--violet); font-size: var(--t-13);
 }
 .brief-card > .hint { font-size: var(--t-13); color: var(--ink-2); margin: 0; }
+.file-pick { display: grid; gap: 4px; }
+.file-pick label { font-size: var(--t-13); color: var(--ink-2); font-weight: 400; }
+.email-preview { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--rule); border-radius: var(--radius); }
+.email-preview img { max-width: 100%; height: auto; border-radius: 4px; }
 .checklist {
   display: grid; gap: 8px; max-height: 240px; overflow-y: auto; padding: 10px 12px;
   border: 1px solid var(--rule-strong); border-radius: var(--radius);
