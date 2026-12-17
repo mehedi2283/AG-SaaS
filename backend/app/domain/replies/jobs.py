@@ -11,6 +11,7 @@ shouldn't get an automatic answer, the draft waits for a person (rule 6).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ import asyncpg
 import structlog
 from arq import Retry
 
+from app.core.config import Settings
 from app.core.crypto import Crypto
 from app.db.tenant_tx import as_worker
 from app.domain.bookings.service import apply_booking
@@ -29,11 +31,11 @@ from app.domain.tenants.service import resolve_ai_settings
 from app.llm.client import LlmClient
 from app.llm.guards import check_reply
 from app.llm.outputs import ReplyClassification, ReplyDraft
-from app.llm.prompts import ensure_prompt
+from app.llm.prompts import Prompt, ensure_prompt
 from app.providers.heyreach import HeyReachClient
 from app.providers.http import ProviderError
 from app.providers.instantly import InstantlyClient
-from app.queue import QUEUE_REPLIES
+from app.queue import QUEUE_REPLIES, JobQueue
 from app.workers.context import JobFailed, tenant_job
 
 log = structlog.get_logger()
@@ -206,21 +208,30 @@ async def _classify(ctx: dict[str, Any], tenant_id: UUID, reply_id: UUID) -> Non
         )
 
 
-@tenant_job
-async def draft_reply(ctx: dict[str, Any], tenant_id: UUID, reply_id: str) -> dict[str, Any]:
-    pool: asyncpg.Pool = ctx["pool"]
-    llm: LlmClient = ctx["llm"]
-    rid = UUID(reply_id)
-    async with as_worker(pool, tenant_id) as conn:
-        reply = await _context(conn, rid)
-        if reply["status"] not in ("classified", "drafted", "awaiting_approval") or reply["sent_at"]:
-            return {"skipped": reply["status"]}
-        settings = await conn.fetchval("select settings from public.tenants") or {}
-        ai = resolve_ai_settings(settings, ctx["settings"])
-        prompt = await ensure_prompt(conn, "reply_draft", ai.writing_model)
-        sender_name = await conn.fetchval(
-            "select display_name from public.sender_identities where id = $1", reply["sender_identity_id"]
-        )
+@dataclass(frozen=True)
+class DraftInputs:
+    """Everything one reply draft needs; shared by the draft_reply job and the streamed manual redraft."""
+
+    reply: asyncpg.Record
+    tenant_settings: dict[str, Any]
+    model: str
+    prompt: Prompt
+    sender_name: str | None
+    user: str
+
+
+async def draft_inputs(conn: asyncpg.Connection, reply_id: UUID, app_settings: Settings) -> DraftInputs | None:
+    """The reply_draft prompt for this reply, or None when it may not be drafted (sent, or not classified yet).
+    Runs as the worker (ensure_prompt may install the built-in template)."""
+    reply = await _context(conn, reply_id)
+    if reply["status"] not in ("classified", "drafted", "awaiting_approval") or reply["sent_at"]:
+        return None
+    tenant_settings = await conn.fetchval("select settings from public.tenants") or {}
+    ai = resolve_ai_settings(tenant_settings, app_settings)
+    prompt = await ensure_prompt(conn, "reply_draft", ai.writing_model)
+    sender_name = await conn.fetchval(
+        "select display_name from public.sender_identities where id = $1", reply["sender_identity_id"]
+    )
     user = prompt.render(
         {
             "offer_summary": reply["offer_summary"],
@@ -231,17 +242,70 @@ async def draft_reply(ctx: dict[str, Any], tenant_id: UUID, reply_id: str) -> di
             **lead_context(reply),
         }
     )
+    return DraftInputs(reply, tenant_settings, ai.writing_model, prompt, sender_name, user)
+
+
+async def save_draft(
+    pool: asyncpg.Pool, queue: JobQueue, tenant_id: UUID, reply_id: UUID, inputs: DraftInputs, body: str | None
+) -> tuple[str, bool]:
+    """Stores a draft (body None = the guards rejected it: held for a person) and schedules the auto-send when the
+    workspace allows it. Returns (status, auto_send)."""
+    reply = inputs.reply
+    auto = (
+        body is not None
+        and bool(inputs.tenant_settings.get("auto_reply"))
+        and reply["intent"] in AUTO_SEND_INTENTS
+        and reply["confidence"] is not None
+        and float(reply["confidence"]) >= CONFIDENCE_THRESHOLD
+    )
+    status = "drafted" if auto else "awaiting_approval"
+    async with as_worker(pool, tenant_id) as conn:
+        await conn.execute(
+            """
+            update public.replies set draft_body = $2, status = $3, prompt_template_id = $4, prompt_version = $5,
+                   error_code = $6
+             where id = $1
+            """,
+            reply_id,
+            body,
+            status,
+            inputs.prompt.id if body else None,
+            inputs.prompt.version if body else None,
+            None if body else "guard_rejected",
+        )
+    if auto:
+        await queue.enqueue(
+            "send_reply",
+            tenant_id,
+            str(reply_id),
+            job_id=f"send:{reply_id}",
+            queue=QUEUE_REPLIES,
+            defer_seconds=AUTO_SEND_DELAY,
+        )
+    log.info("reply.drafted", auto_send=auto, ok=body is not None)
+    return status, auto
+
+
+@tenant_job
+async def draft_reply(ctx: dict[str, Any], tenant_id: UUID, reply_id: str) -> dict[str, Any]:
+    pool: asyncpg.Pool = ctx["pool"]
+    llm: LlmClient = ctx["llm"]
+    rid = UUID(reply_id)
+    async with as_worker(pool, tenant_id) as conn:
+        inputs = await draft_inputs(conn, rid, ctx["settings"])
+        if inputs is None:
+            return {"skipped": await conn.fetchval("select status from public.replies where id = $1", rid)}
     body, problems = None, ["not drafted"]
     for _ in range(3):
         try:
             result = await llm.complete(
                 pool,
                 tenant_id,
-                model=ai.writing_model,
-                system=prompt.system,
-                user=user,
+                model=inputs.model,
+                system=inputs.prompt.system,
+                user=inputs.user,
                 output=ReplyDraft,
-                temperature=prompt.temperature,
+                temperature=inputs.prompt.temperature,
                 ref_table="replies",
                 ref_id=rid,
                 job_id=ctx.get("job_id"),
@@ -256,43 +320,13 @@ async def draft_reply(ctx: dict[str, Any], tenant_id: UUID, reply_id: str) -> di
                     exc.error_code,
                 )
             return {"failed": exc.error_code}
-        problems = check_reply(result.output.body, sender_name)
+        problems = check_reply(result.output.body, inputs.sender_name)
         if not problems:
             body = result.output.body
             break
         log.info("reply.guard_rejected", problems=problems)
 
-    auto = (
-        body is not None
-        and bool(settings.get("auto_reply"))
-        and reply["intent"] in AUTO_SEND_INTENTS
-        and reply["confidence"] is not None
-        and float(reply["confidence"]) >= CONFIDENCE_THRESHOLD
-    )
-    async with as_worker(pool, tenant_id) as conn:
-        await conn.execute(
-            """
-            update public.replies set draft_body = $2, status = $3, prompt_template_id = $4, prompt_version = $5,
-                   error_code = $6
-             where id = $1
-            """,
-            rid,
-            body,
-            "drafted" if auto else "awaiting_approval",
-            prompt.id if body else None,
-            prompt.version if body else None,
-            None if body else "guard_rejected",
-        )
-    if auto:
-        await ctx["queue"].enqueue(
-            "send_reply",
-            tenant_id,
-            reply_id,
-            job_id=f"send:{reply_id}",
-            queue=QUEUE_REPLIES,
-            defer_seconds=AUTO_SEND_DELAY,
-        )
-    log.info("reply.drafted", auto_send=auto, ok=body is not None)
+    _, auto = await save_draft(pool, ctx["queue"], tenant_id, rid, inputs, body)
     return {"drafted": body is not None, "auto_send": auto}
 
 

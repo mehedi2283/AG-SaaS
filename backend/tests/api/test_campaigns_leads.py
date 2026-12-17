@@ -40,6 +40,7 @@ class LeadsHarness:
     pool: asyncpg.Pool
     crypto: Crypto
     imports_dir: Path
+    app: Any = None  # for tests that swap app.state (e.g. the streaming LLM client)
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ async def lapi(settings: Settings, crypto: Crypto, tmp_path: Path) -> AsyncItera
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield LeadsHarness(client, queue, pool, crypto, tmp_path)
+            yield LeadsHarness(client, queue, pool, crypto, tmp_path, app)
     await pool.close()
 
 

@@ -34,6 +34,7 @@ approve pushing to `main`).
 | Client page: attachments (PDF/PNG/JPEG, kept with answers) + "Research online" (OpenAI Responses API web search) | Done (2026-12-07) | Tests with recorded OpenAI responses; **not yet tried against real OpenAI**. Host Nginx on the VPS needs the /api/public/brief/ block (11m body, 180s timeout) |
 | Find buyers (`/buyers`): AI web research for buyers of a supplier's products in a region (OpenAI background response + polling job), review table, CSV, Add to HubSpot (companies + company list) | Done (2026-12-12) | Tests with recorded OpenAI/HubSpot responses; **not yet run against real OpenAI or HubSpot**. HubSpot token needs crm.objects.companies.write + crm.lists.write. Host Nginx needs the buyer-searches files block (11m) |
 | Client feedback 2026-12-17: files 25 MB (5 per setup/search, 30 MB sent to the AI at once), banner images (public at /api/public/files/<token>, previewed above the example; not yet in sent campaign emails), Change something → Rewrite (revisions saved with answers) | Done | Tests; browser-checked with a faked API. Host Nginx: 11m → 26m |
+| Streamed manual Redraft on the Replies desk (`POST /v1/replies/{id}/redraft/stream`, SSE; Stop button). Incoming replies still draft through the `draft_reply` job | Done (2026-12-17) | Tests with a recorded OpenAI SSE stream (happy path, guard hold, 402 quota, 429 rate limit, 404 other workspace, usage row, closed stream); browser-checked with a faked API. **Not yet tried against real OpenAI streaming** |
 | Screens | Built | Each page compiles on the dev server; **not yet clicked through in a browser** |
 
 ## Before going live
@@ -107,6 +108,13 @@ the workflow code and must be checked against a real event before the reply pipe
 - Windows PC with Docker Desktop and Node; the repo is at `C:\Users\Babu\Documents\AG-SaaS`.
 
 ## Notes for the next session
+
+- Streamed Redraft (2026-12-17): the model still answers in strict JSON (`ReplyDraft`, rule 5); the API decodes the
+  `body` string as it streams (`StringFieldReader` in `app/llm/client.py`) and validates + guards the whole answer at
+  the end. `LlmClient.stream_text` keeps the access/token-cap check, the "openai" rate-limit slot (held for the whole
+  stream) and a usage_logs row: exact counts from `stream_options.include_usage`, estimated (~4 chars/token) when the
+  browser closes the stream early. One attempt only (the job retries 3x); a guard hit is saved exactly like the job
+  (no draft, awaiting_approval, guard_rejected). Responses send `X-Accel-Buffering: no` so Nginx doesn't buffer them.
 
 - Workers: `arq --watch` reloads code but not the job list. After adding a job to `app/workers/jobs.py`, restart
   the worker containers.

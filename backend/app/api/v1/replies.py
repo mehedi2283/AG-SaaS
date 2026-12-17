@@ -5,11 +5,15 @@ from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import StreamingResponse
 
-from app.api.deps import get_queue, tenant_db
+from app.api.deps import get_pool, get_queue, tenant_db
+from app.api.public import get_llm
 from app.core.auth import TenantContext, current_tenant, require_role
+from app.core.config import Settings, app_settings
 from app.domain.replies import service
 from app.domain.replies.schemas import ReplyEdit, ReplyOut, ReplyPage
+from app.llm.client import LlmClient
 from app.queue import JobQueue
 
 router = APIRouter(prefix="/replies", tags=["replies"])
@@ -63,6 +67,24 @@ async def dismiss(
     reply_id: UUID, ctx: TenantContext = Depends(require_role("member")), conn: asyncpg.Connection = Depends(tenant_db)
 ) -> ReplyOut:
     return await service.dismiss(conn, ctx, reply_id)
+
+
+@router.post("/{reply_id}/redraft/stream")
+async def redraft_stream(
+    reply_id: UUID,
+    ctx: TenantContext = Depends(require_role("member")),
+    conn: asyncpg.Connection = Depends(tenant_db),
+    pool: asyncpg.Pool = Depends(get_pool),
+    queue: JobQueue = Depends(get_queue),
+    llm: LlmClient | None = Depends(get_llm),
+    settings: Settings = Depends(app_settings),
+) -> StreamingResponse:
+    """The manual Redraft button: the draft types out live (Server-Sent Events). Errors (402 quota/billing, 429
+    rate limit, 404, 409) come back before the stream starts. Incoming replies still draft through the job."""
+    events = await service.redraft_stream(conn, ctx, pool, queue, llm, settings, reply_id)
+    return StreamingResponse(
+        events, media_type="text/event-stream", headers={"cache-control": "no-cache", "x-accel-buffering": "no"}
+    )
 
 
 @router.post("/{reply_id}/redraft", status_code=status.HTTP_202_ACCEPTED)
