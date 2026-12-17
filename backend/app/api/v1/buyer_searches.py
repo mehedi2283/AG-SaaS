@@ -14,9 +14,9 @@ from app.core.auth import TenantContext, current_tenant, require_role
 from app.core.config import Settings, app_settings
 from app.core.crypto import Crypto
 from app.core.errors import Unprocessable
+from app.domain.briefs.schemas import MAX_FILE_BYTES
 from app.domain.buyers import service
 from app.domain.buyers.schemas import (
-    MAX_FILE_BYTES,
     AddToHubSpotIn,
     AddToHubSpotOut,
     FindOptions,
@@ -76,9 +76,9 @@ async def upload_file(
     _: TenantContext = Depends(require_role("member")),
     conn: asyncpg.Connection = Depends(tenant_db),
 ) -> SearchFileOut:
-    """Raw file body (like CSV imports). PDF, PNG or JPEG, under 10 MB, up to 3 per search."""
+    """Raw file body (like CSV imports). PDF, PNG or JPEG, under 25 MB, up to 5 per search."""
     if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES:
-        raise Unprocessable("Files must be under 10 MB.", code="file_too_large")
+        raise Unprocessable("Files must be under 25 MB.", code="file_too_large")
     return await service.upload_file(conn, search_id, name, await request.body())
 
 

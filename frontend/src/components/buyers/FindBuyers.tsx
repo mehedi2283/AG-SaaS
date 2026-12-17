@@ -57,6 +57,10 @@ const STATUS: Record<Summary["status"], string> = {
   failed: "Failed",
   cancelled: "Stopped",
 };
+const MAX_FILES = 5;
+const MB = 1024 * 1024;
+const MAX_FILE_MB = 25;
+const MAX_AI_MB = 30;
 const running = (s: Summary) => s.status === "queued" || s.status === "researching";
 
 // Find buyers: the app page (/buyers) and the client page (/brief/<token>) both use this.
@@ -155,6 +159,29 @@ function NewSearch({ options, onStarted }: { options: Options; onStarted: (id: s
   const [model, setModel] = useState("");
   const [instructions, setInstructions] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  // Adds picked files to the list (picking again doesn't replace earlier picks), within the limits.
+  function addFiles(picked: FileList | null) {
+    setFileError(null);
+    const next = [...files];
+    for (const file of Array.from(picked ?? [])) {
+      if (next.length >= MAX_FILES) {
+        setFileError(`Up to ${MAX_FILES} catalogues.`);
+        break;
+      }
+      if (file.size > MAX_FILE_MB * MB) {
+        setFileError(`${file.name} is over ${MAX_FILE_MB} MB. Use a smaller (compressed) version.`);
+        continue;
+      }
+      if (next.reduce((sum, f) => sum + f.size, 0) + file.size > MAX_AI_MB * MB) {
+        setFileError(`All catalogues together must stay under ${MAX_AI_MB} MB, so the AI can read them at once.`);
+        continue;
+      }
+      next.push(file);
+    }
+    setFiles(next);
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -249,16 +276,44 @@ function NewSearch({ options, onStarted }: { options: Options; onStarted: (id: s
         </div>
         <div className="field">
           <label htmlFor="f-files">Catalogues</label>
+          {files.length > 0 && (
+            <ul className="chips" aria-label="Chosen catalogues">
+              {files.map((f, i) => (
+                <li key={`${f.name}-${i}`} className="chip">
+                  {f.name}
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <input
             id="f-files"
             type="file"
             accept="application/pdf,image/png,image/jpeg"
             multiple
-            onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 3))}
+            disabled={files.length >= MAX_FILES}
+            onChange={(e) => {
+              addFiles(e.target.files);
+              e.target.value = "";
+            }}
           />
-          <span className="hint">
-            {files.length ? files.map((f) => f.name).join(", ") : "PDF, PNG or JPEG; up to 3 files, 10 MB each."}
-          </span>
+          {fileError ? (
+            <span className="hint" role="alert" style={{ color: "var(--danger)" }}>
+              {fileError}
+            </span>
+          ) : (
+            <span className="hint">
+              PDF, PNG or JPEG: up to {MAX_FILES} files, {MAX_FILE_MB} MB each, {MAX_AI_MB} MB in all. Add more by
+              choosing again.
+            </span>
+          )}
         </div>
         <div className="field">
           <label htmlFor="f-instructions">Extra instructions</label>

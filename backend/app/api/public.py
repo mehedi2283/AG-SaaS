@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 
 import asyncpg
@@ -90,12 +92,31 @@ async def write_example(
 
 @router.post("/brief/{token}/files", status_code=status.HTTP_201_CREATED)
 async def upload_file(
-    token: str, request: Request, name: str = "file", pool: asyncpg.Pool = Depends(get_pool)
+    token: str,
+    request: Request,
+    name: str = "file",
+    purpose: Literal["reference", "banner"] = "reference",
+    pool: asyncpg.Pool = Depends(get_pool),
 ) -> BriefFileOut:
-    """Raw file body (like CSV imports), name in the query. PDF, PNG or JPEG, under 10 MB."""
+    """Raw file body (like CSV imports), name in the query. PDF, PNG or JPEG, under 25 MB."""
     if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES:
-        raise Unprocessable("Files must be under 10 MB.", code="brief_file_too_large")
-    return await service.upload_file(pool, token, name, await request.body())
+        raise Unprocessable("Files must be under 25 MB.", code="brief_file_too_large")
+    return await service.upload_file(pool, token, name, await request.body(), purpose)
+
+
+@router.get("/files/{file_token}")
+async def public_file(file_token: str, pool: asyncpg.Pool = Depends(get_pool)) -> Response:
+    """A banner image for the email body. Public by design: email clients fetch it without signing in."""
+    name, content_type, data = await service.public_file(pool, file_token)
+    return Response(
+        data,
+        media_type=content_type,
+        headers={
+            "cache-control": "public, max-age=86400",
+            "content-disposition": f"inline; filename*=UTF-8''{quote(name)}",
+            "x-content-type-options": "nosniff",
+        },
+    )
 
 
 # ---- Find buyers on the client page: the same feature as /v1/buyer-searches, scoped to this link's searches ----
@@ -129,7 +150,7 @@ async def upload_buyer_search_file(
     token: str, search_id: UUID, request: Request, name: str = "catalogue.pdf", pool: asyncpg.Pool = Depends(get_pool)
 ) -> SearchFileOut:
     if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES:
-        raise Unprocessable("Files must be under 10 MB.", code="file_too_large")
+        raise Unprocessable("Files must be under 25 MB.", code="file_too_large")
     link_id, tenant_id, _ = await service._resolve(pool, token)
     data = await request.body()
     async with as_worker(pool, tenant_id) as conn:

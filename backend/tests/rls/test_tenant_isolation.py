@@ -929,3 +929,30 @@ def test_members_stop_and_delete_searches_in_their_workspace_only(conn: psycopg.
         c.execute("delete from public.buyer_searches where id = %s", [seed.b.rows["buyer_searches"]])
     with as_worker(conn, seed.b.id) as c:
         assert scalar(c, "select count(*) from public.buyer_searches") == 1  # B's search untouched
+
+
+def test_only_banners_are_public_and_only_through_the_function(conn: psycopg.Connection, seed: Seed) -> None:
+    banner_token = "t" * 40
+    conn.execute("begin")
+    try:
+        conn.execute(
+            "insert into public.brief_files (tenant_id, link_id, name, content_type, size_bytes, data, purpose,"
+            " public_token) values (%s, %s, 'b.png', 'image/png', 1, '\\x89', 'banner', %s)",
+            [seed.a.id, seed.a.rows["brief_links"], banner_token],
+        )
+        conn.execute("set local role gazi_worker")  # the public route runs as the worker, with no tenant set
+        assert conn.execute("select name from app.public_file(%s)", [banner_token]).fetchone() == ("b.png",)
+        assert conn.execute("select name from app.public_file(%s)", ["n" * 40]).fetchone() is None
+    finally:
+        conn.execute("rollback")
+    with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute("select * from app.public_file(%s)", [banner_token])
+    with as_role(conn, "gazi_worker") as c:
+        with pytest.raises(errors.CheckViolation):  # a banner must be an image
+            c.execute("select set_config('app.tenant_id', %s, true)", [str(seed.a.id)])
+            c.execute(
+                "insert into public.brief_files (link_id, name, content_type, size_bytes, data, purpose)"
+                " values (%s, 'x.pdf', 'application/pdf', 1, '\\x25', 'banner')",
+                [seed.a.rows["brief_links"]],
+            )

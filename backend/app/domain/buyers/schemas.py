@@ -8,8 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.briefs.schemas import Choice
 
-MAX_FILES = 3  # catalogues per search
-MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_FILES = 5  # catalogues per search
 
 
 class SearchIn(BaseModel):

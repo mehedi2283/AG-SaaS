@@ -20,6 +20,11 @@ type Options = {
   gmail_accounts: string[];
 };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const MAX_FILES = 5;
+const MB = 1024 * 1024;
+const MAX_FILE_MB = 25; // per file (the server and the API check it too)
+const MAX_AI_MB = 30; // all files the AI reads in one go
+type BriefFile = { id: string; name: string; purpose: "reference" | "banner"; url: string | null; size_bytes: number };
 // Set to false to hide the Find buyers tab on client links (the feature stays in the app).
 const SHOW_FIND_BUYERS = true;
 
@@ -65,7 +70,9 @@ export default function CampaignBriefPage() {
   const [research, setResearch] = useState(false);
   const [model, setModel] = useState("");
   const [findings, setFindings] = useState<{ fact: string; source: string }[]>([]);
-  const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
+  const [files, setFiles] = useState<BriefFile[]>([]);
+  const [changes, setChanges] = useState(""); // "change something" box under the example
+  const [revisions, setRevisions] = useState<string[]>([]); // every change asked for, saved with the answers
   const [uploading, setUploading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +83,7 @@ export default function CampaignBriefPage() {
   const buyersClient = useMemo<BuyersClient>(() => {
     const send = async <T,>(path: string, init?: RequestInit): Promise<T> => {
       const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/buyer-searches${path}`, init);
+      if (r.status === 413) throw new Error("That file is too large for the server to accept.");
       if (!r.ok) throw new Error(await problem(r));
       return (await r.json()) as T;
     };
@@ -120,21 +128,33 @@ export default function CampaignBriefPage() {
   const current = `${supplier}|${buyer}|${prompt.trim()}|${research}|${model}|${files.map((f) => f.id).join(",")}`;
 
   // Uploads each picked file straight away; the example and the saved answers refer to them by id.
-  async function addFiles(picked: FileList | null) {
+  async function addFiles(picked: FileList | null, purpose: BriefFile["purpose"]) {
     if (!picked?.length) return;
     setFileError(null);
     setUploading(true);
+    let count = files.length;
+    let total = files.reduce((sum, f) => sum + f.size_bytes, 0);
     try {
       for (const file of Array.from(picked)) {
-        if (files.length >= 3) return setFileError("Up to 3 files.");
-        if (file.size > 10 * 1024 * 1024) return setFileError(`${file.name} is over 10 MB.`);
-        const r = await fetch(
-          `/api/public/brief/${encodeURIComponent(token)}/files?name=${encodeURIComponent(file.name)}`,
-          { method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" } },
-        );
-        if (!r.ok) return setFileError(r.status === 413 ? `${file.name} is too large.` : await problem(r));
-        const saved = (await r.json()) as { id: string; name: string };
+        if (count >= MAX_FILES) return setFileError(`Up to ${MAX_FILES} files in all.`);
+        if (file.size > MAX_FILE_MB * MB)
+          return setFileError(`${file.name} is over ${MAX_FILE_MB} MB. Use a smaller (compressed) version.`);
+        if (total + file.size > MAX_AI_MB * MB)
+          return setFileError(`All files together must stay under ${MAX_AI_MB} MB, so the AI can read them at once.`);
+        const query = `name=${encodeURIComponent(file.name)}&purpose=${purpose}`;
+        const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/files?${query}`, {
+          method: "POST",
+          body: file,
+          headers: { "content-type": file.type || "application/octet-stream" },
+        });
+        if (!r.ok)
+          return setFileError(
+            r.status === 413 ? `${file.name} is too large for the server to accept.` : await problem(r),
+          );
+        const saved = (await r.json()) as BriefFile;
         setFiles((list) => [...list, saved]);
+        count += 1;
+        total += file.size;
       }
     } catch {
       setFileError("Gazi didn't respond. Check your connection and try again.");
@@ -144,12 +164,9 @@ export default function CampaignBriefPage() {
   }
   const exampleReady = Boolean(example.trim()) && exampleFor === current;
 
-  async function writeExample() {
-    if (
-      example.trim() &&
-      !window.confirm("Replace the example with a new one?")
-    )
-      return;
+  // revise: rewrite the current example with the requested changes instead of starting over.
+  async function writeExample(revise = false) {
+    if (!revise && example.trim() && !window.confirm("Replace the example with a new one?")) return;
     setWriting(true);
     setExampleError(null);
     try {
@@ -162,6 +179,7 @@ export default function CampaignBriefPage() {
           research,
           model: model || options?.default_model,
           file_ids: files.map((f) => f.id),
+          ...(revise ? { previous: example, changes: changes.trim() } : {}),
         }),
       });
       if (!r.ok) return setExampleError(await problem(r));
@@ -173,6 +191,10 @@ export default function CampaignBriefPage() {
       setExample(`Subject: ${draft.subject}\n\n${draft.body}`);
       setFindings(draft.findings);
       setExampleFor(current);
+      if (revise) {
+        setRevisions((list) => [...list, changes.trim()]);
+        setChanges("");
+      }
     } catch {
       setExampleError(
         "Gazi didn't respond. Check your connection and try again.",
@@ -250,6 +272,7 @@ export default function CampaignBriefPage() {
           example: example.trim(),
           file_ids: files.map((f) => f.id),
           model: model || options.default_model,
+          revisions,
         }),
       });
       if (!r.ok) return setError(await problem(r));
@@ -548,11 +571,12 @@ export default function CampaignBriefPage() {
               </div>
 
               <div className="field">
-                <label htmlFor="b-files">Attachments</label>
+                <span style={{ fontSize: "var(--t-14)", fontWeight: 500 }}>Attachments</span>
                 {files.length > 0 && (
                   <ul className="chips" aria-label="Attached files">
                     {files.map((f) => (
                       <li key={f.id} className="chip">
+                        {f.purpose === "banner" && <strong>Banner · </strong>}
                         {f.name}
                         <button
                           type="button"
@@ -566,18 +590,36 @@ export default function CampaignBriefPage() {
                     ))}
                   </ul>
                 )}
-                <input
-                  id="b-files"
-                  type="file"
-                  accept="application/pdf,image/png,image/jpeg"
-                  multiple
-                  disabled={uploading || files.length >= 3}
-                  onChange={(e) => {
-                    void addFiles(e.target.files);
-                    e.target.value = "";
-                  }}
-                  aria-describedby="b-files-hint"
-                />
+                <div className="file-pick">
+                  <label htmlFor="b-files">Files for the AI to read</label>
+                  <input
+                    id="b-files"
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg"
+                    multiple
+                    disabled={uploading || files.length >= MAX_FILES}
+                    onChange={(e) => {
+                      void addFiles(e.target.files, "reference");
+                      e.target.value = "";
+                    }}
+                    aria-describedby="b-files-hint"
+                  />
+                </div>
+                <div className="file-pick">
+                  <label htmlFor="b-banners">Banner images for the email</label>
+                  <input
+                    id="b-banners"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    multiple
+                    disabled={uploading || files.length >= MAX_FILES}
+                    onChange={(e) => {
+                      void addFiles(e.target.files, "banner");
+                      e.target.value = "";
+                    }}
+                    aria-describedby="b-files-hint"
+                  />
+                </div>
                 {fileError ? (
                   <span id="b-files-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
                     {fileError}
@@ -586,7 +628,7 @@ export default function CampaignBriefPage() {
                   <span id="b-files-hint" className="hint">
                     {uploading
                       ? "Uploading…"
-                      : "Optional. Catalogue, price list or company profile: PDF, PNG or JPEG, up to 3 files, 10 MB each. Saved with your answers."}
+                      : `Optional. Files for the AI: catalogue, price list, company profile (PDF, PNG or JPEG). Banners: images shown at the top of the email. Up to ${MAX_FILES} files, ${MAX_FILE_MB} MB each, ${MAX_AI_MB} MB in all. Refer to them by name in the prompt to say what each is for.`}
                   </span>
                 )}
               </div>
@@ -681,7 +723,56 @@ export default function CampaignBriefPage() {
                   it reads right: Gazi matches it when writing the campaign.
                 </span>
               )}
+              {example.trim() && (
+                <div className="field">
+                  <label htmlFor="b-changes">Change something</label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      id="b-changes"
+                      className="input"
+                      placeholder="e.g. Make it shorter and mention the organic certification"
+                      value={changes}
+                      maxLength={2000}
+                      onChange={(e) => setChanges(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && changes.trim() && !writing) {
+                          e.preventDefault(); // Enter rewrites instead of submitting the form
+                          void writeExample(true);
+                        }
+                      }}
+                    />
+                    <button
+                      className="btn"
+                      type="button"
+                      disabled={writing || !changes.trim() || !supplier || !buyer || !prompt.trim()}
+                      onClick={() => void writeExample(true)}
+                    >
+                      {writing ? "Rewriting…" : "Rewrite"}
+                    </button>
+                  </div>
+                  {revisions.length > 0 && (
+                    <span className="hint">Changes so far: {revisions.join(" · ")}</span>
+                  )}
+                </div>
+              )}
             </section>
+
+            {example.trim() && files.some((f) => f.purpose === "banner" && f.url) && (
+              <section className="brief-card" aria-labelledby="s-preview">
+                <h2 className="section-title" id="s-preview" style={{ fontSize: "var(--t-15)" }}>
+                  Preview with banner
+                </h2>
+                <div className="email-preview">
+                  {files
+                    .filter((f) => f.purpose === "banner" && f.url)
+                    .map((f) => (
+                      // eslint-disable-next-line @next/next/no-img-element -- a plain image, as it will appear in the email
+                      <img key={f.id} src={f.url ?? ""} alt={f.name} />
+                    ))}
+                  <div style={{ whiteSpace: "pre-wrap" }}>{example}</div>
+                </div>
+              </section>
+            )}
 
             {findings.length > 0 && (
               <section className="brief-card" aria-labelledby="s-findings">
