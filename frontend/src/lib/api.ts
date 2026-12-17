@@ -68,12 +68,18 @@ export async function apiStream(path: string, init: RequestInit, onEvent: (event
       problem.request_id,
     );
   }
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  await readEvents(response.body, onEvent);
+}
+
+/** Reads a Server-Sent Events body, handing each event's JSON ("data: {...}") to onEvent as it arrives. */
+export async function readEvents(body: ReadableStream<Uint8Array>, onEvent: (event: unknown) => void): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
   let buffer = "";
   for (;;) {
     const { value, done } = await reader.read();
     if (done) return;
-    buffer += value;
+    buffer += decoder.decode(value, { stream: true }); // stream: a character split across chunks stays whole
     let end: number;
     while ((end = buffer.indexOf("\n\n")) >= 0) {
       const raw = buffer.slice(0, end);

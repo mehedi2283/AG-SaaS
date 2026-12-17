@@ -35,6 +35,7 @@ approve pushing to `main`).
 | Find buyers (`/buyers`): AI web research for buyers of a supplier's products in a region (OpenAI background response + polling job), review table, CSV, Add to HubSpot (companies + company list) | Done (2026-12-12) | Tests with recorded OpenAI/HubSpot responses; **not yet run against real OpenAI or HubSpot**. HubSpot token needs crm.objects.companies.write + crm.lists.write. Host Nginx needs the buyer-searches files block (11m) |
 | Client feedback 2026-12-17: files 25 MB (5 per setup/search, 30 MB sent to the AI at once), banner images (public at /api/public/files/<token>, previewed above the example; not yet in sent campaign emails), Change something → Rewrite (revisions saved with answers) | Done | Tests; browser-checked with a faked API. Host Nginx: 11m → 26m |
 | Streamed manual Redraft on the Replies desk (`POST /v1/replies/{id}/redraft/stream`, SSE; Stop button). Incoming replies still draft through the `draft_reply` job | Done (2026-12-17) | Tests with a recorded OpenAI SSE stream (happy path, guard hold, 402 quota, 429 rate limit, 404 other workspace, usage row, closed stream); browser-checked with a faked API. **Not yet tried against real OpenAI streaming** |
+| Streamed Write example / Rewrite on client pages (`POST /public/brief/{token}/example/stream`; chat completions, or the Responses API with research/files: "Searching the web…" status, typed subject + body, one live retry on a guard hit, Stop) | Done (2026-12-17) | Tests with recorded OpenAI streams (both APIs, retry, 402, 404, usage rows); browser-checked against a slow local stream. **Not yet tried against real OpenAI** |
 | Screens | Built | Each page compiles on the dev server; **not yet clicked through in a browser** |
 
 ## Before going live
@@ -115,6 +116,10 @@ the workflow code and must be checked against a real event before the reply pipe
   stream) and a usage_logs row: exact counts from `stream_options.include_usage`, estimated (~4 chars/token) when the
   browser closes the stream early. One attempt only (the job retries 3x); a guard hit is saved exactly like the job
   (no draft, awaiting_approval, guard_rejected). Responses send `X-Accel-Buffering: no` so Nginx doesn't buffer them.
+- Every interactive AI wait now streams: Replies → Redraft and client page → Write example / Rewrite. Background
+  work (campaign generation, reply classify/auto-draft, Find buyers research) stays as jobs: nobody watches it.
+  `stream_text` yields ("text", delta) and ("status", "open"|"searching"); `StringFieldReader` finds a field anywhere
+  in the streamed JSON (subject comes before body).
 
 - Workers: `arq --watch` reloads code but not the job list. After adding a job to `app/workers/jobs.py`, restart
   the worker containers.

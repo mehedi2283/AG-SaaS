@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
 
 import { FindBuyers, type BuyersClient } from "@/components/buyers/FindBuyers";
+import { readEvents } from "@/lib/api";
 
 type Sender = "instantly" | "personal";
 type Choice = { id: string; name: string };
@@ -24,6 +25,12 @@ const MAX_FILES = 5;
 const MB = 1024 * 1024;
 const MAX_FILE_MB = 25; // per file (the server and the API check it too)
 const MAX_AI_MB = 30; // all files the AI reads in one go
+type ExampleEvent =
+  | { type: "status"; status: string }
+  | { type: "delta"; field: "subject" | "body"; text: string }
+  | { type: "retry"; problems: string[] }
+  | { type: "done"; subject: string; body: string; findings: { fact: string; source: string }[] }
+  | { type: "error"; error_code: string; detail: string };
 type BriefFile = { id: string; name: string; purpose: "reference" | "banner"; url: string | null; size_bytes: number };
 // Set to false to hide the Find buyers tab on client links (the feature stays in the app).
 const SHOW_FIND_BUYERS = true;
@@ -54,6 +61,8 @@ export default function CampaignBriefPage() {
   const [checking, setChecking] = useState(false);
   const [mailboxError, setMailboxError] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
+  const [searching, setSearching] = useState(false); // Research online: the AI is searching before it writes
+  const [exampleStream, setExampleStream] = useState<AbortController | null>(null);
   const [exampleError, setExampleError] = useState<string | null>(null);
   const [gmail, setGmail] = useState("");
   const [cc, setCc] = useState("");
@@ -165,13 +174,23 @@ export default function CampaignBriefPage() {
   const exampleReady = Boolean(example.trim()) && exampleFor === current;
 
   // revise: rewrite the current example with the requested changes instead of starting over.
+  // Write example / Rewrite: the email types out live (subject, then body). Stop aborts; nothing changes then.
   async function writeExample(revise = false) {
     if (!revise && example.trim() && !window.confirm("Replace the example with a new one?")) return;
+    const controller = new AbortController();
+    const before = example;
+    setExampleStream(controller);
     setWriting(true);
+    setSearching(false);
     setExampleError(null);
+    let subject = "";
+    let text = "";
+    const show = () => setExample(`Subject: ${subject}\n\n${text}`);
     try {
-      const r = await call(`${encodeURIComponent(token)}/example`, {
+      const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/example/stream`, {
         method: "POST",
+        signal: controller.signal,
+        headers: { "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({
           supplier_id: supplier,
           buyer_id: buyer,
@@ -182,25 +201,43 @@ export default function CampaignBriefPage() {
           ...(revise ? { previous: example, changes: changes.trim() } : {}),
         }),
       });
-      if (!r.ok) return setExampleError(await problem(r));
-      const draft = (await r.json()) as {
-        subject: string;
-        body: string;
-        findings: { fact: string; source: string }[];
-      };
-      setExample(`Subject: ${draft.subject}\n\n${draft.body}`);
-      setFindings(draft.findings);
-      setExampleFor(current);
-      if (revise) {
-        setRevisions((list) => [...list, changes.trim()]);
-        setChanges("");
-      }
+      if (!r.ok || !r.body) return setExampleError(await problem(r));
+      let finished = false;
+      await readEvents(r.body, (event) => {
+        const e = event as ExampleEvent;
+        if (e.type === "status") setSearching(e.status === "searching");
+        else if (e.type === "delta") {
+          setSearching(false);
+          if (e.field === "subject") subject += e.text;
+          else text += e.text;
+          show();
+        } else if (e.type === "retry") {
+          subject = "";
+          text = "";
+          setExample("");
+          setExampleError(`Fixing the draft: ${e.problems.join("; ")}`);
+        } else if (e.type === "done") {
+          finished = true;
+          setExampleError(null);
+          setExample(`Subject: ${e.subject}\n\n${e.body}`);
+          setFindings(e.findings);
+          setExampleFor(current);
+          if (revise) {
+            setRevisions((list) => [...list, changes.trim()]);
+            setChanges("");
+          }
+        } else {
+          setExampleError(e.detail);
+        }
+      });
+      if (!finished) setExample(before); // ended without a finished draft: keep the last good one
     } catch {
-      setExampleError(
-        "Gazi didn't respond. Check your connection and try again.",
-      );
+      setExample(before);
+      if (!controller.signal.aborted) setExampleError("Gazi didn't respond. Check your connection and try again.");
     } finally {
       setWriting(false);
+      setSearching(false);
+      setExampleStream(null);
     }
   }
 
@@ -687,20 +724,20 @@ export default function CampaignBriefPage() {
                   </span>
                 </div>
               )}
-              <button
-                className="btn btn-block"
-                type="button"
-                disabled={writing || !supplier || !buyer || !prompt.trim()}
-                onClick={() => void writeExample()}
-              >
-                {writing
-                  ? research
-                    ? "Researching and writing… (up to a minute)"
-                    : "Writing…"
-                  : example
-                    ? "Write again"
-                    : "Write example"}
-              </button>
+              {exampleStream ? (
+                <button className="btn btn-block" type="button" onClick={() => exampleStream.abort()}>
+                  {searching ? "Searching the web… (Stop)" : "Writing… (Stop)"}
+                </button>
+              ) : (
+                <button
+                  className="btn btn-block"
+                  type="button"
+                  disabled={writing || !supplier || !buyer || !prompt.trim()}
+                  onClick={() => void writeExample()}
+                >
+                  {example ? "Write again" : "Write example"}
+                </button>
+              )}
               <label htmlFor="b-example" className="sr-only">
                 Example email
               </label>
