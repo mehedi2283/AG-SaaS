@@ -43,7 +43,7 @@ DEFAULT_STEPS: dict[Channel, list[tuple[int, str]]] = {
 }
 FALLBACK_ANGLE = "Follow-up: a new, relevant reason to reply, without repeating earlier messages."
 # After launch, Instantly/HeyReach hold the schedule and sequence, so only these may still change here.
-EDITABLE_AFTER_LAUNCH = {"name", "report_emails", "attachment_url", "offer_summary", "offer_details"}
+EDITABLE_AFTER_LAUNCH = {"name", "report_emails", "attachment_url", "banner_url", "offer_summary", "offer_details"}
 
 
 def default_steps(channel: Channel, count: int) -> list[tuple[int, int, str]]:
@@ -65,8 +65,9 @@ def _out(row: asyncpg.Record) -> CampaignOut:
 
 
 def _plain(values: dict[str, Any]) -> dict[str, Any]:
-    if values.get("attachment_url") is not None:
-        values["attachment_url"] = str(values["attachment_url"])
+    for key in ("attachment_url", "banner_url"):
+        if values.get(key) is not None:
+            values[key] = str(values[key])
     return values
 
 

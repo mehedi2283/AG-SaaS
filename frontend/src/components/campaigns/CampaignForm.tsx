@@ -13,6 +13,7 @@ export type CampaignValues = {
   offer_summary: string | null;
   offer_details: string | null;
   attachment_url: string | null;
+  banner_url: string | null;
   report_emails: string[];
   timezone: string;
   sending_days: Day[];
@@ -49,6 +50,7 @@ export function CampaignForm({
   const [summary, setSummary] = useState(initial?.offer_summary ?? "");
   const [details, setDetails] = useState(initial?.offer_details ?? "");
   const [attachment, setAttachment] = useState(initial?.attachment_url ?? "");
+  const [banner, setBanner] = useState(initial?.banner_url ?? "");
   const [reportEmails, setReportEmails] = useState((initial?.report_emails ?? []).join(", "));
   const [timezone, setTimezone] = useState(
     initial?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
@@ -82,6 +84,7 @@ export function CampaignForm({
       offer_summary: summary.trim() || null,
       offer_details: details.trim() || null,
       attachment_url: attachment.trim() || null,
+      banner_url: banner.trim() || null,
       report_emails: reportEmails
         .split(/[,\s]+/)
         .map((e) => e.trim())
@@ -245,6 +248,21 @@ export function CampaignForm({
           onChange={(e) => setAttachment(e.target.value)}
         />
         <span className="hint">A catalogue or price list. Gazi adds it only to replies for buyers who are interested or ask a question.</span>
+      </div>
+      <div className="field">
+        <label htmlFor="c-banner">Banner image link (optional)</label>
+        <input
+          id="c-banner"
+          className="input"
+          type="url"
+          placeholder="https://"
+          value={banner}
+          onChange={(e) => setBanner(e.target.value)}
+        />
+        <span className="hint">
+          A PNG or JPEG shown at the top of the first email only (follow-ups stay plain). Paste a banner link from a
+          client&apos;s answers, or any https image address. Keep it small: images can push emails towards spam.
+        </span>
       </div>
       <div className="field">
         <label htmlFor="c-reports">Weekly report goes to</label>

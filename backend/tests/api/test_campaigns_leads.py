@@ -235,3 +235,15 @@ async def test_other_tenants_campaign_is_not_found(lapi: LeadsHarness, seed: See
         headers={**headers, "content-type": "text/csv"},
     )
     assert r.status_code == 404
+
+
+async def test_banner_link_must_be_https(lapi: LeadsHarness, seed: Seed) -> None:
+    headers = auth(seed.a.users["member"], seed.a.id, "member")
+    r = await lapi.client.post(
+        "/v1/campaigns",
+        json={"name": "B", "channel": "email", "banner_url": "http://insecure.example/b.png"},
+        headers=headers,
+    )
+    assert r.status_code == 422
+    campaign = await new_campaign(lapi, headers, banner_url="https://app.example.com/api/public/files/t")
+    assert campaign["banner_url"] == "https://app.example.com/api/public/files/t"

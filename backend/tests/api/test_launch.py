@@ -69,6 +69,7 @@ async def ready_campaign(
         offer_details="GOTS certified.",
         sending_days=["mon", "wed"],
         timezone="Europe/Lisbon",
+        banner_url="https://app.example.com/api/public/files/banner-token",
     )
     await lapi.client.post(
         f"/v1/lead-imports?campaign_id={campaign['id']}",
@@ -118,12 +119,16 @@ async def test_launch_creates_the_campaign_and_pushes_leads_with_variables(
     schedule = created["campaign_schedule"]["schedules"][0]
     assert schedule["days"] == {"1": True, "3": True} and schedule["timezone"] == "Europe/Lisbon"
     assert created["email_list"] == ["rahim@gazi.example"] and created["stop_on_reply"] is True
+    assert created["text_only"] is False and created["first_email_text_only"] is False  # images allowed
 
     leads = [c[2] for c in calls if c[1] == "/api/v2/leads"]
     assert len(leads) == 2 and all(lead["campaign"] == "inst-campaign-1" for lead in leads)
     variables = leads[0]["custom_variables"]
     assert set(variables) == {"custom_subject_1", "personalization_1", "custom_subject_2", "personalization_2"}
+    first = variables["personalization_1"]
+    assert first.startswith('<p><img src="https://app.example.com/api/public/files/banner-token"')  # banner on top
     follow_up = variables["personalization_2"]
+    assert "banner-token" not in follow_up  # follow-ups never get the banner
     assert follow_up.startswith("<p>") and "Export Manager, Gazi Textiles" in follow_up
     assert '<img src="https://cdn.example.com/sig.png"' in follow_up
     assert not re.search(r"https?://(?!cdn\.example\.com/sig\.png)", follow_up)  # the signature image is the only URL

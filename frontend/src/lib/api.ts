@@ -185,6 +185,7 @@ export type Campaign = {
   offer_summary: string | null;
   offer_details: string | null;
   attachment_url: string | null;
+  banner_url: string | null;
   report_emails: string[];
   timezone: string;
   sending_days: Day[];

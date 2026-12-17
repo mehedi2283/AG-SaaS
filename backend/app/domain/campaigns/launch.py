@@ -190,7 +190,10 @@ async def _launch_email(
         for message in steps_written:
             variables[f"custom_subject_{message['step']}"] = message["subject"] or ""
             variables[f"personalization_{message['step']}"] = email_body(
-                message["body"], signature, sender["signature_image_url"]
+                message["body"],
+                signature,
+                sender["signature_image_url"],
+                campaign["banner_url"] if message["step"] == 1 else None,  # banner: first email only
             )
         async with limits.slot(tenant_id, "instantly"):
             lead_ref = await client.add_lead(instantly_id, dict(lead), variables)

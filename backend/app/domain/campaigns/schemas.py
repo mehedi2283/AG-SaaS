@@ -23,11 +23,11 @@ class _Schedule(BaseModel):
             raise ValueError("unknown time zone")
         return value
 
-    @field_validator("attachment_url", check_fields=False)
+    @field_validator("attachment_url", "banner_url", check_fields=False)
     @classmethod
     def _https(cls, value: HttpUrl | None) -> HttpUrl | None:
         if value is not None and value.scheme != "https":
-            raise ValueError("the attachment link must start with https://")
+            raise ValueError("the link must start with https://")
         return value
 
 
@@ -38,6 +38,7 @@ class CampaignIn(_Schedule):
     offer_summary: str | None = Field(default=None, max_length=4000)
     offer_details: str | None = Field(default=None, max_length=12000)
     attachment_url: HttpUrl | None = None
+    banner_url: HttpUrl | None = None  # image shown at the top of the first email
     report_emails: list[Email] = Field(default_factory=list, max_length=10)
     timezone: str = "UTC"
     sending_days: list[Day] = Field(default_factory=lambda: list(WEEKDAYS), min_length=1)
@@ -60,6 +61,7 @@ class CampaignUpdate(_Schedule):
     offer_summary: str | None = Field(default=None, max_length=4000)
     offer_details: str | None = Field(default=None, max_length=12000)
     attachment_url: HttpUrl | None = None
+    banner_url: HttpUrl | None = None
     report_emails: list[Email] | None = Field(default=None, max_length=10)
     timezone: str | None = None
     sending_days: list[Day] | None = Field(default=None, min_length=1)
@@ -92,6 +94,7 @@ class CampaignOut(BaseModel):
     offer_summary: str | None
     offer_details: str | None
     attachment_url: str | None
+    banner_url: str | None
     report_emails: list[str]
     timezone: str
     sending_days: list[str]
