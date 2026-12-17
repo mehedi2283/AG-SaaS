@@ -62,6 +62,7 @@ def campaign_body(spec: CampaignSpec) -> dict[str, Any]:
         "link_tracking": False,
         "open_tracking": False,
         "text_only": False,
+        "first_email_text_only": False,  # the first email may carry a banner image
     }
 
 

@@ -11,7 +11,7 @@ type Submission = {
   id: string;
   link_id: string;
   payload: Record<string, unknown>;
-  files?: { id: string; name: string; size_bytes: number }[];
+  files?: { id: string; name: string; size_bytes: number; purpose?: "reference" | "banner"; url?: string | null }[];
   created_at: string;
 };
 
@@ -223,6 +223,23 @@ function Answer({ submission }: { submission: Submission }) {
                   {f.name}
                 </button>{" "}
                 <span className="muted small">({Math.max(1, Math.round(f.size_bytes / 1024))} KB)</span>
+                {f.purpose === "banner" && f.url && (
+                  <>
+                    {" "}
+                    <span className="muted small">· banner</span>{" "}
+                    <button
+                      type="button"
+                      className="link-button small"
+                      onClick={() =>
+                        void navigator.clipboard
+                          .writeText(`${window.location.origin}${f.url}`)
+                          .then(() => window.alert("Banner link copied. Paste it into the campaign's Banner image link."))
+                      }
+                    >
+                      Copy banner link
+                    </button>
+                  </>
+                )}
               </div>
             ))}
           </dd>

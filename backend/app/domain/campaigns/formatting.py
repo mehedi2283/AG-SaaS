@@ -28,8 +28,16 @@ def signature_block(signature: str | None, image_url: str | None, *, html_mode: 
     return "".join(parts)
 
 
-def email_body(text: str, signature: str | None, image_url: str | None) -> str:
-    return to_html(text) + signature_block(signature, image_url)
+def banner_block(banner_url: str | None) -> str:
+    """A banner image above the text (first email only). Added by code, never by the model."""
+    if not banner_url or not banner_url.startswith("https://"):
+        return ""
+    src = html.escape(banner_url, quote=True)
+    return f'<p><img src="{src}" alt="" width="600" style="max-width:100%;height:auto;" /></p>'
+
+
+def email_body(text: str, signature: str | None, image_url: str | None, banner_url: str | None = None) -> str:
+    return banner_block(banner_url) + to_html(text) + signature_block(signature, image_url)
 
 
 def linkedin_body(text: str) -> str:
