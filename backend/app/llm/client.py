@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 from uuid import UUID
 
+import anyio
 import asyncpg
 import httpx
 import structlog
@@ -28,7 +30,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings
 from app.core.crypto import Crypto, Sealed
-from app.core.errors import PaymentRequired
+from app.core.errors import PaymentRequired, ServiceUnavailable, TooManyRequests, UpstreamError
 from app.db.tenant_tx import as_worker
 from app.domain.billing.service import ensure_access, ensure_token_budget
 from app.llm.outputs import strict_schema
@@ -177,6 +179,110 @@ class LlmClient:
         except httpx.HTTPError as exc:
             log.warning("llm.cancel_failed", error_type=type(exc).__name__, error_code="llm_cancel_failed")
 
+    async def stream_text(
+        self,
+        pool: asyncpg.Pool,
+        tenant_id: UUID,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        output: type[BaseModel],
+        temperature: float,
+        ref_table: str,
+        ref_id: UUID | None,
+    ) -> AsyncGenerator[str, None]:
+        """Streams the model's answer (strict JSON for `output`, rule 5) as raw text deltas, for the API.
+
+        The same rules as complete(): access + monthly token cap checked first, the per-tenant "openai" rate-limit
+        slot held for the whole stream, the platform key, and a usage_logs row at the end. The first item is ""
+        once OpenAI has accepted the request, so callers can prime the stream and turn problems into HTTP errors
+        (402 billing/quota, 429 rate limit, 503/502 OpenAI) before any byte reaches the browser. Closing the
+        iterator early (the browser went away) closes the OpenAI request and still logs usage.
+        """
+        async with as_worker(pool, tenant_id) as conn:  # PaymentRequired (402) propagates as-is
+            await ensure_access(conn, self._settings)
+            await ensure_token_budget(conn, self._settings, worker=True)
+            key = await self._api_key(conn)
+        if key is None:
+            raise ServiceUnavailable("Gazi's AI isn't set up yet.", code="llm_not_configured")
+        body = self._body(model, system, user, output, temperature, False, (), False)
+        body["stream"] = True
+        body["stream_options"] = {"include_usage": True}  # exact token counts arrive in the last chunk
+
+        try:
+            slot = self._limits.slot(tenant_id, "openai")
+            await slot.__aenter__()
+        except Retry as exc:
+            raise TooManyRequests("Gazi's AI is busy. Try again in a few seconds.", code="llm_rate_limited") from exc
+        try:
+            request = self._http.build_request(
+                "POST",
+                OPENAI_URL,
+                json=body,
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=httpx.Timeout(120, connect=10),
+            )
+            try:
+                response = await self._http.send(request, stream=True)
+            except httpx.HTTPError as exc:
+                log.warning("llm.unreachable", model=model, error_type=type(exc).__name__)
+                raise ServiceUnavailable(
+                    "OpenAI didn't answer. Try again in a minute.", code="llm_unavailable"
+                ) from exc
+            try:
+                if response.status_code != 200:
+                    await response.aread()
+                    log.warning(
+                        "llm.stream_rejected", status=response.status_code, model=model, error_code="llm_rejected"
+                    )
+                    if response.status_code == 429:
+                        raise TooManyRequests("OpenAI is busy. Try again in a minute.", code="llm_rate_limited")
+                    if response.status_code >= 500:
+                        raise ServiceUnavailable("OpenAI didn't answer. Try again in a minute.", code="llm_unavailable")
+                    raise UpstreamError(f"OpenAI returned {response.status_code}.", code="llm_rejected")
+                yield ""  # open: from here on the caller is streaming
+                usage: dict[str, Any] | None = None
+                received: list[str] = []
+                answered_model = model
+                try:
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        data = line[6:].strip()
+                        if data == "[DONE]":
+                            break
+                        chunk = json.loads(data)
+                        answered_model = chunk.get("model") or answered_model
+                        usage = chunk.get("usage") or usage
+                        for choice in chunk.get("choices") or []:
+                            delta = (choice.get("delta") or {}).get("content")
+                            if delta:
+                                received.append(delta)
+                                yield delta
+                except httpx.HTTPError as exc:
+                    log.warning("llm.stream_broken", model=model, error_type=type(exc).__name__)
+                    raise ServiceUnavailable("The AI stopped answering. Try again.", code="llm_unavailable") from exc
+                finally:
+                    # Logged even when cut off. shortcut: usage only arrives in the last chunk, so a stream closed
+                    # early is estimated at ~4 characters a token; exact counts need OpenAI's usage API.
+                    if usage:
+                        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+                        completion_tokens = int(usage.get("completion_tokens") or 0)
+                    else:
+                        prompt_tokens, completion_tokens = len(system + user) // 4, len("".join(received)) // 4
+                    with anyio.CancelScope(shield=True):  # the browser left: still write the row
+                        async with as_worker(pool, tenant_id) as conn:
+                            await self._log_usage(
+                                conn, answered_model, prompt_tokens, completion_tokens, ref_table, ref_id, None
+                            )
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await response.aclose()  # stops the OpenAI generation
+        finally:
+            with anyio.CancelScope(shield=True):
+                await slot.__aexit__(None, None, None)
+
     async def _preflight(self, pool: asyncpg.Pool, tenant_id: UUID) -> str:
         # Short transactions only: no DB transaction stays open during the (slow) model call, and the usage row is
         # committed even if the caller's own work fails afterwards.
@@ -324,3 +430,68 @@ class LlmClient:
             ref_id,
             job_id,
         )
+
+
+class StringFieldReader:
+    """Decodes one string field of a JSON object while it streams in, e.g. the "body" of {"body": "Hi\\nAna"}.
+
+    feed() takes raw chunks (split anywhere, even inside an escape) and returns the newly decoded text. Strict
+    structured output (rule 5) still parses the whole answer at the end; this only shows it as it is typed.
+    """
+
+    _ESCAPES: ClassVar[dict[str, str]] = {
+        '"': '"',
+        "\\": "\\",
+        "/": "/",
+        "b": "\b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+    }
+
+    def __init__(self, field: str) -> None:
+        self._start = re.compile(r'\s*\{\s*"' + re.escape(field) + r'"\s*:\s*"')
+        self._buf = ""
+        self._pos: int | None = None
+        self._done = False
+
+    def feed(self, chunk: str) -> str:
+        self._buf += chunk
+        if self._pos is None:
+            m = self._start.match(self._buf)
+            if m is None:
+                return ""
+            self._pos = m.end()
+        out: list[str] = []
+        buf, pos = self._buf, self._pos
+        while not self._done and pos < len(buf):
+            c = buf[pos]
+            if c == '"':
+                self._done = True
+                break
+            if c != "\\":
+                out.append(c)
+                pos += 1
+                continue
+            if pos + 1 >= len(buf):
+                break  # the escape is split across chunks: wait for the rest
+            e = buf[pos + 1]
+            if e != "u":
+                out.append(self._ESCAPES.get(e, e))
+                pos += 2
+                continue
+            if pos + 6 > len(buf):
+                break
+            code = int(buf[pos + 2 : pos + 6], 16)
+            if 0xD800 <= code < 0xDC00:  # a surrogate pair: \\uD83D\\uDE00
+                if pos + 12 > len(buf):
+                    break
+                low = int(buf[pos + 8 : pos + 12], 16)
+                out.append(chr(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)))
+                pos += 12
+                continue
+            out.append(chr(code))
+            pos += 6
+        self._pos = pos
+        return "".join(out)

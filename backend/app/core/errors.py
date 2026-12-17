@@ -53,6 +53,10 @@ class Unprocessable(AppError):
     status, code, title = 422, "invalid_request", "Invalid request"
 
 
+class TooManyRequests(AppError):
+    status, code, title = 429, "rate_limited", "Too many requests"
+
+
 class UpstreamError(AppError):
     status, code, title = 502, "upstream_error", "Upstream service failed"
 

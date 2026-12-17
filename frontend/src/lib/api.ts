@@ -44,6 +44,45 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+/**
+ * Like api(), for an endpoint that answers with Server-Sent Events. A problem before the stream starts (402, 404,
+ * 409, 429...) throws ApiError as api() does; then each event's JSON is handed to onEvent as it arrives. Pass
+ * init.signal (AbortController) to stop: fetch then rejects with an AbortError.
+ */
+export async function apiStream(path: string, init: RequestInit, onEvent: (event: unknown) => void): Promise<void> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), accept: "text/event-stream", ...init.headers },
+  }).catch((e: unknown) => {
+    if (init.signal?.aborted) throw e;
+    throw new ApiError(0, "network_error", "Gazi's API didn't respond. Check that it's running, then try again.");
+  });
+  if (!response.ok || !response.body) {
+    const problem = ((await response.json().catch(() => null)) ?? {}) as Problem;
+    throw new ApiError(
+      response.status,
+      problem.error_code ?? "unknown_error",
+      problem.detail ?? `The request failed (${response.status}).`,
+      problem.request_id,
+    );
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const raw = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      for (const line of raw.split("\n")) if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)));
+    }
+  }
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong. Try again.";
 }

@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncGenerator, AsyncIterator
+from typing import Any
 from uuid import UUID
 
 import asyncpg
+import structlog
+from pydantic import ValidationError
 
 from app.core.auth import TenantContext
-from app.core.errors import Conflict, NotFound, Unprocessable
+from app.core.config import Settings
+from app.core.errors import AppError, Conflict, NotFound, ServiceUnavailable, Unprocessable
+from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
-from app.domain.replies.jobs import LINK_INTENTS
+from app.domain.replies.jobs import LINK_INTENTS, DraftInputs, draft_inputs, save_draft
 from app.domain.replies.schemas import ReplyEdit, ReplyOut, ReplyPage
+from app.llm.client import LlmClient, StringFieldReader
 from app.llm.guards import check_reply
+from app.llm.outputs import ReplyDraft
 from app.queue import QUEUE_REPLIES, JobQueue
+
+log = structlog.get_logger()
 
 _COLS = """
   r.id, r.channel, r.status, r.intent, r.confidence::float as confidence, r.rationale, r.inbound_body, r.draft_body,
@@ -151,3 +162,80 @@ async def redraft(conn: asyncpg.Connection, ctx: TenantContext, queue: JobQueue,
     await queue.enqueue(
         "draft_reply", ctx.tenant_id, str(reply_id), job_id=f"draft:{reply_id}:{stamp}", queue=QUEUE_REPLIES
     )
+
+
+# ---- manual redraft, streamed (the "Redraft" button). Incoming replies still use the draft_reply job. ----
+
+
+def _sse(payload: dict[str, Any]) -> str:
+    """One Server-Sent Event. JSON keeps line breaks in the text from ending the event."""
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+async def redraft_stream(
+    conn: asyncpg.Connection,
+    ctx: TenantContext,
+    pool: asyncpg.Pool,
+    queue: JobQueue,
+    llm: LlmClient | None,
+    app_settings: Settings,
+    reply_id: UUID,
+) -> AsyncIterator[str]:
+    """Opens the stream (all checks and errors happen here, before the response starts) and returns its events:
+    {"type": "delta", "text"} while the model types, then one {"type": "done", "status", "problems", "draft_body",
+    "auto_send"}, or {"type": "error", "error_code", "detail"} if the AI stops midway."""
+    current = await get_reply(conn, reply_id)  # RLS: another workspace's reply is a 404
+    if current.status not in ("classified", "drafted", "awaiting_approval") or current.sent_at or not current.intent:
+        raise Conflict("This reply can't be drafted again.", code="reply_not_draftable")
+    if llm is None:
+        raise ServiceUnavailable("Gazi's AI isn't available right now.", code="llm_unavailable")
+    async with as_worker(pool, ctx.tenant_id) as wconn:
+        inputs = await draft_inputs(wconn, reply_id, app_settings)
+    if inputs is None:
+        raise Conflict("This reply can't be drafted again.", code="reply_not_draftable")
+    deltas = llm.stream_text(
+        pool,
+        ctx.tenant_id,
+        model=inputs.model,
+        system=inputs.prompt.system,
+        user=inputs.user,
+        output=ReplyDraft,
+        temperature=inputs.prompt.temperature,
+        ref_table="replies",
+        ref_id=reply_id,
+    )
+    await anext(deltas)  # 402 / 429 / 503 surface here, as ordinary HTTP errors
+    return _events(deltas, pool, queue, ctx.tenant_id, reply_id, inputs)
+
+
+async def _events(
+    deltas: AsyncGenerator[str, None],
+    pool: asyncpg.Pool,
+    queue: JobQueue,
+    tenant_id: UUID,
+    reply_id: UUID,
+    inputs: DraftInputs,
+) -> AsyncIterator[str]:
+    raw: list[str] = []
+    reader = StringFieldReader("body")
+    try:
+        async for delta in deltas:
+            raw.append(delta)
+            if text := reader.feed(delta):
+                yield _sse({"type": "delta", "text": text})
+    except AppError as exc:  # OpenAI stopped midway: nothing is saved
+        yield _sse({"type": "error", "error_code": exc.error_code, "detail": exc.detail})
+        return
+    finally:
+        await deltas.aclose()  # browser gone (cancelled) or done: close OpenAI's stream; usage is logged there
+    # The whole answer: validated like every structured output (rule 5), then the guards (never the prompt alone).
+    try:
+        body: str | None = ReplyDraft.model_validate_json("".join(raw)).body
+        problems = check_reply(body or "", inputs.sender_name)
+    except ValidationError:
+        body, problems = None, ["the AI's answer couldn't be read"]
+    if problems:
+        log.info("reply.guard_rejected", problems=problems, via="stream")
+        body = None  # held for a person, exactly as the draft_reply job does
+    status, auto = await save_draft(pool, queue, tenant_id, reply_id, inputs, body)
+    yield _sse({"type": "done", "status": status, "problems": problems, "draft_body": body, "auto_send": auto})

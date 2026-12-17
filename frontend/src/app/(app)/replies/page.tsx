@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { api, errorMessage, type Intent, type Reply, type ReplyPage } from "@/lib/api";
+import { api, apiStream, errorMessage, type Intent, type Reply, type ReplyPage } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 
 type View = "waiting" | "scheduled" | "sent" | "all";
@@ -107,6 +107,11 @@ export default function RepliesPage() {
   );
 }
 
+type RedraftEvent =
+  | { type: "delta"; text: string }
+  | { type: "done"; status: string; problems: string[]; draft_body: string | null; auto_send: boolean }
+  | { type: "error"; error_code: string; detail: string };
+
 function linkNote(intent: Intent | null): string {
   if (intent === "interested") return "Gazi adds your booking link (and the campaign link, if set) when it sends.";
   if (intent === "question") return "Gazi adds the campaign's link for interested buyers, if set, when it sends.";
@@ -120,6 +125,8 @@ function Thread({ reply, onChanged }: { reply: Reply; onChanged: () => Promise<v
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [showOurs, setShowOurs] = useState(false);
+  const [stream, setStream] = useState<AbortController | null>(null); // a Redraft that is typing out
+  const [guardProblems, setGuardProblems] = useState<string[]>([]);
   const editable = can("member") && !["sent", "drafted"].includes(reply.status);
   const dirty = draft !== (reply.draft_body ?? "") || intent !== reply.intent;
 
@@ -134,6 +141,41 @@ function Thread({ reply, onChanged }: { reply: Reply; onChanged: () => Promise<v
       setProblem(errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  // Redraft: the new draft types out live. Stop aborts it; nothing is saved unless it finishes.
+  async function redraftLive() {
+    const controller = new AbortController();
+    setStream(controller);
+    setProblem(null);
+    setGuardProblems([]);
+    setDraft("");
+    let text = "";
+    try {
+      await apiStream(`/v1/replies/${reply.id}/redraft/stream`, { method: "POST", signal: controller.signal }, (event) => {
+        const e = event as RedraftEvent;
+        if (e.type === "delta") {
+          text += e.text;
+          setDraft(text);
+        } else if (e.type === "done") {
+          setGuardProblems(e.problems);
+          toast(e.problems.length ? "Drafted: check it before sending" : "Drafted again");
+        } else {
+          setProblem(e.detail);
+        }
+      });
+      await onChanged();
+    } catch (e) {
+      if (controller.signal.aborted) {
+        setDraft(reply.draft_body ?? "");
+        toast("Stopped. The draft wasn't changed.");
+      } else {
+        setDraft(reply.draft_body ?? "");
+        setProblem(errorMessage(e));
+      }
+    } finally {
+      setStream(null);
     }
   }
 
@@ -217,6 +259,8 @@ function Thread({ reply, onChanged }: { reply: Reply; onChanged: () => Promise<v
             rows={8}
             value={draft}
             disabled={!editable || busy}
+            readOnly={stream !== null}
+            aria-busy={stream !== null}
             onChange={(e) => setDraft(e.target.value)}
           />
           <div className="draft-bar">
@@ -237,23 +281,34 @@ function Thread({ reply, onChanged }: { reply: Reply; onChanged: () => Promise<v
             <span className="muted small">{linkNote(intent)}</span>
           </div>
           {problem && <p className="notice notice-error">{problem}</p>}
+          {guardProblems.length > 0 && (
+            <p className="notice notice-error">
+              Gazi held this draft back: {guardProblems.join("; ")}. Edit it before sending, or redraft.
+            </p>
+          )}
           {editable && (
             <div className="inline-form">
-              <button className="btn btn-primary" disabled={busy || !draft.trim()} onClick={() => void saveThenSend()}>
+              <button
+                className="btn btn-primary"
+                disabled={busy || stream !== null || !draft.trim()}
+                onClick={() => void saveThenSend()}
+              >
                 {busy ? "Sending…" : "Send"}
               </button>
-              {reply.intent && (
-                <button
-                  className="btn btn-quiet"
-                  disabled={busy}
-                  onClick={() => void call(`/v1/replies/${reply.id}/redraft`, { method: "POST" }, "Drafting again")}
-                >
-                  Draft again
+              {stream ? (
+                <button className="btn btn-quiet" onClick={() => stream.abort()}>
+                  Stop
                 </button>
+              ) : (
+                reply.intent && (
+                  <button className="btn btn-quiet" disabled={busy} onClick={() => void redraftLive()}>
+                    Redraft
+                  </button>
+                )
               )}
               <button
                 className="btn btn-quiet"
-                disabled={busy}
+                disabled={busy || stream !== null}
                 onClick={() => void call(`/v1/replies/${reply.id}/dismiss`, { method: "POST" }, "Dismissed")}
               >
                 Dismiss
