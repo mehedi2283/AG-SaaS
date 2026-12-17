@@ -9,6 +9,7 @@ from uuid import UUID
 import asyncpg
 import httpx
 from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import get_crypto, get_pool, get_queue
 from app.core.crypto import Crypto
@@ -88,6 +89,23 @@ async def write_example(
     llm: LlmClient | None = Depends(get_llm),
 ) -> ExampleOut:
     return await service.example(pool, crypto, http, llm, request.app.state.settings, token, body)
+
+
+@router.post("/brief/{token}/example/stream")
+async def write_example_stream(
+    token: str,
+    body: ExampleIn,
+    request: Request,
+    pool: asyncpg.Pool = Depends(get_pool),
+    crypto: Crypto = Depends(get_crypto),
+    http: httpx.AsyncClient = Depends(get_http),
+    llm: LlmClient | None = Depends(get_llm),
+) -> StreamingResponse:
+    """Write example / Rewrite, typed out live (Server-Sent Events). Errors come back before the stream starts."""
+    events = await service.example_stream(pool, crypto, http, llm, request.app.state.settings, token, body)
+    return StreamingResponse(
+        events, media_type="text/event-stream", headers={"cache-control": "no-cache", "x-accel-buffering": "no"}
+    )
 
 
 @router.post("/brief/{token}/files", status_code=status.HTTP_201_CREATED)

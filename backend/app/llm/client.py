@@ -191,14 +191,18 @@ class LlmClient:
         temperature: float,
         ref_table: str,
         ref_id: UUID | None,
-    ) -> AsyncGenerator[str, None]:
-        """Streams the model's answer (strict JSON for `output`, rule 5) as raw text deltas, for the API.
+        web_search: bool = False,
+        files: Sequence[tuple[str, str, bytes]] = (),
+    ) -> AsyncGenerator[tuple[str, str], None]:
+        """Streams the model's answer (strict JSON for `output`, rule 5) for the API, as ("text", raw delta) items,
+        plus ("status", "searching") while a web search runs. With web search or files it uses the Responses API
+        (as complete() does), else chat completions.
 
         The same rules as complete(): access + monthly token cap checked first, the per-tenant "openai" rate-limit
-        slot held for the whole stream, the platform key, and a usage_logs row at the end. The first item is ""
-        once OpenAI has accepted the request, so callers can prime the stream and turn problems into HTTP errors
-        (402 billing/quota, 429 rate limit, 503/502 OpenAI) before any byte reaches the browser. Closing the
-        iterator early (the browser went away) closes the OpenAI request and still logs usage.
+        slot held for the whole stream, the platform key, and a usage_logs row at the end. The first item is
+        ("status", "open") once OpenAI has accepted the request, so callers can prime the stream and turn problems into
+        HTTP errors (402 billing/quota, 429 rate limit, 503/502 OpenAI) before any byte reaches the browser. Closing
+        the iterator early (the browser went away) closes the OpenAI request and still logs usage.
         """
         async with as_worker(pool, tenant_id) as conn:  # PaymentRequired (402) propagates as-is
             await ensure_access(conn, self._settings)
@@ -206,9 +210,11 @@ class LlmClient:
             key = await self._api_key(conn)
         if key is None:
             raise ServiceUnavailable("Gazi's AI isn't set up yet.", code="llm_not_configured")
-        body = self._body(model, system, user, output, temperature, False, (), False)
+        responses_api = web_search or bool(files)
+        body = self._body(model, system, user, output, temperature, web_search, files, responses_api)
         body["stream"] = True
-        body["stream_options"] = {"include_usage": True}  # exact token counts arrive in the last chunk
+        if not responses_api:
+            body["stream_options"] = {"include_usage": True}  # exact token counts arrive in the last chunk
 
         try:
             slot = self._limits.slot(tenant_id, "openai")
@@ -218,7 +224,7 @@ class LlmClient:
         try:
             request = self._http.build_request(
                 "POST",
-                OPENAI_URL,
+                OPENAI_RESPONSES_URL if responses_api else OPENAI_URL,
                 json=body,
                 headers={"Authorization": f"Bearer {key}"},
                 timeout=httpx.Timeout(120, connect=10),
@@ -241,7 +247,7 @@ class LlmClient:
                     if response.status_code >= 500:
                         raise ServiceUnavailable("OpenAI didn't answer. Try again in a minute.", code="llm_unavailable")
                     raise UpstreamError(f"OpenAI returned {response.status_code}.", code="llm_rejected")
-                yield ""  # open: from here on the caller is streaming
+                yield ("status", "open")  # from here on the caller is streaming
                 usage: dict[str, Any] | None = None
                 received: list[str] = []
                 answered_model = model
@@ -253,13 +259,32 @@ class LlmClient:
                         if data == "[DONE]":
                             break
                         chunk = json.loads(data)
+                        kind = chunk.get("type", "")
+                        if responses_api:  # typed events: text deltas, search progress, the final response
+                            if kind == "response.output_text.delta" and chunk.get("delta"):
+                                received.append(chunk["delta"])
+                                yield ("text", chunk["delta"])
+                            elif kind.startswith("response.web_search_call."):
+                                yield ("status", "searching")
+                            elif kind in ("response.completed", "response.incomplete"):
+                                final = chunk.get("response") or {}
+                                answered_model = final.get("model") or answered_model
+                                u = final.get("usage") or {}
+                                usage = {
+                                    "prompt_tokens": u.get("input_tokens"),
+                                    "completion_tokens": u.get("output_tokens"),
+                                }
+                            elif kind in ("response.failed", "error"):
+                                log.warning("llm.stream_failed", event=kind, model=model, error_code="llm_failed")
+                                raise ServiceUnavailable("The AI stopped answering. Try again.", code="llm_unavailable")
+                            continue
                         answered_model = chunk.get("model") or answered_model
                         usage = chunk.get("usage") or usage
                         for choice in chunk.get("choices") or []:
                             delta = (choice.get("delta") or {}).get("content")
                             if delta:
                                 received.append(delta)
-                                yield delta
+                                yield ("text", delta)
                 except httpx.HTTPError as exc:
                     log.warning("llm.stream_broken", model=model, error_type=type(exc).__name__)
                     raise ServiceUnavailable("The AI stopped answering. Try again.", code="llm_unavailable") from exc
@@ -451,7 +476,8 @@ class StringFieldReader:
     }
 
     def __init__(self, field: str) -> None:
-        self._start = re.compile(r'\s*\{\s*"' + re.escape(field) + r'"\s*:\s*"')
+        # An unescaped quote: inside another string value a quote is always written \\", so it can't match there.
+        self._start = re.compile(r'(?<!\\)"' + re.escape(field) + r'"\s*:\s*"')
         self._buf = ""
         self._pos: int | None = None
         self._done = False
@@ -459,7 +485,7 @@ class StringFieldReader:
     def feed(self, chunk: str) -> str:
         self._buf += chunk
         if self._pos is None:
-            m = self._start.match(self._buf)
+            m = self._start.search(self._buf)
             if m is None:
                 return ""
             self._pos = m.end()

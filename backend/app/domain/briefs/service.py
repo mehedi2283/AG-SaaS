@@ -4,8 +4,11 @@ client sends is stored for the workspace."""
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
+from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
@@ -13,11 +16,12 @@ import asyncpg
 import httpx
 import structlog
 from arq import Retry
+from pydantic import ValidationError
 
 from app.core.auth import TenantContext
 from app.core.config import Settings
 from app.core.crypto import Crypto
-from app.core.errors import NotFound, ServiceUnavailable, Unprocessable
+from app.core.errors import AppError, NotFound, ServiceUnavailable, Unprocessable
 from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
 from app.domain.briefs.schemas import (
@@ -39,10 +43,10 @@ from app.domain.briefs.schemas import (
 from app.domain.integrations.secrets import provider_config
 from app.domain.tenants.service import resolve_ai_settings
 from app.domain.webhooks.endpoints import token_hash
-from app.llm.client import LlmClient
+from app.llm.client import LlmClient, StringFieldReader
 from app.llm.guards import check_step
 from app.llm.outputs import BriefExample
-from app.llm.prompts import ensure_prompt
+from app.llm.prompts import Prompt, ensure_prompt
 from app.providers.http import ProviderError
 from app.providers.hubspot import HubSpotClient
 from app.providers.instantly import InstantlyClient
@@ -288,19 +292,23 @@ def _describe(company: dict[str, str]) -> str:
     return "\n".join(f"{k.replace('_', ' ')}: {v}" for k, v in company.items()) or "no details in HubSpot"
 
 
-async def example(
-    pool: asyncpg.Pool,
-    crypto: Crypto,
-    http: httpx.AsyncClient,
-    llm: LlmClient | None,
-    settings: Settings,
-    token: str,
-    body: ExampleIn,
-) -> ExampleOut:
-    """An example first email from the supplier to the buyer, written from their HubSpot details and the prompt."""
+@dataclass(frozen=True)
+class _ExampleJob:
+    """One example request, ready for the model: shared by the plain and the streamed endpoint."""
+
+    link_id: UUID
+    tenant_id: UUID
+    model: str
+    prompt: Prompt
+    user: str
+    research: bool
+    files: list[tuple[str, str, bytes]]
+
+
+async def _example_job(
+    pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, settings: Settings, token: str, body: ExampleIn
+) -> _ExampleJob:
     link_id, tenant_id, _ = await _resolve(pool, token)
-    if llm is None:
-        raise ServiceUnavailable("Gazi's AI isn't available right now.", code="llm_unavailable")
     async with as_worker(pool, tenant_id) as conn:
         recent = await conn.fetchval(
             "select count(*) from public.usage_logs where ref_table = 'brief_links' and ref_id = $1"
@@ -347,23 +355,59 @@ async def example(
             "research": "yes: search the web as described above" if body.research else "no: use only what is given",
         }
     )
+    return _ExampleJob(
+        link_id,
+        tenant_id,
+        model,
+        prompt,
+        user,
+        body.research,
+        [(name, content_type, data) for name, content_type, data, _ in files],
+    )
+
+
+def _feedback(problems: list[str]) -> str:
+    return f"\n\nYour last draft broke these rules, fix them: {'; '.join(problems)}" if problems else ""
+
+
+def _finished(draft: BriefExample, job: _ExampleJob) -> tuple[ExampleOut | None, list[str]]:
+    """The guards' verdict on a whole draft (rule 5: never trust the prompt alone)."""
+    problems = check_step("email", 1, draft.subject, draft.body)
+    if problems:
+        return None, problems
+    findings = [FindingOut(fact=f.fact, source=f.source) for f in draft.findings[:12]]
+    return ExampleOut(subject=draft.subject, body=draft.body, findings=findings, prompt_version=job.prompt.version), []
+
+
+async def example(
+    pool: asyncpg.Pool,
+    crypto: Crypto,
+    http: httpx.AsyncClient,
+    llm: LlmClient | None,
+    settings: Settings,
+    token: str,
+    body: ExampleIn,
+) -> ExampleOut:
+    """An example first email from the supplier to the buyer, written from their HubSpot details and the prompt."""
+    if llm is None:
+        raise ServiceUnavailable("Gazi's AI isn't available right now.", code="llm_unavailable")
+    job = await _example_job(pool, crypto, http, settings, token, body)
     problems: list[str] = []
-    for _ in range(2):  # one retry with the guard's findings fed back (rule 5: never trust the prompt alone)
-        feedback = f"\n\nYour last draft broke these rules, fix them: {'; '.join(problems)}" if problems else ""
+    for _ in range(2):  # one retry with the guard's findings fed back
         try:
             result = await llm.complete(
                 pool,
-                tenant_id,
-                model=model,
-                system=prompt.system,
-                user=user + feedback,
+                job.tenant_id,
+                model=job.model,
+                system=job.prompt.system,
+                user=job.user + _feedback(problems),
                 output=BriefExample,
-                temperature=prompt.temperature,
+                temperature=job.prompt.temperature,
                 ref_table="brief_links",
-                ref_id=link_id,
+                ref_id=job.link_id,
                 job_id=None,
-                web_search=body.research,
-                files=[(name, content_type, data) for name, content_type, data, _ in files],
+                web_search=job.research,
+                files=job.files,
             )
         except Retry as exc:
             raise ServiceUnavailable("Gazi's AI is busy. Try again in a minute.", code="llm_busy") from exc
@@ -374,13 +418,100 @@ async def example(
                 ) from exc
             log.error("brief.example_failed", error_code=exc.error_code)
             raise ServiceUnavailable("Gazi couldn't write an example. Try again.", code="llm_failed") from exc
-        draft: BriefExample = result.output
-        problems = check_step("email", 1, draft.subject, draft.body)
-        if not problems:
-            findings = [FindingOut(fact=f.fact, source=f.source) for f in draft.findings[:12]]
-            return ExampleOut(subject=draft.subject, body=draft.body, findings=findings, prompt_version=prompt.version)
+        out, problems = _finished(result.output, job)
+        if out is not None:
+            return out
     log.warning("brief.example_rejected", problems=problems, error_code="llm_guard_failed")
     raise Unprocessable("Gazi's example broke the writing rules twice. Try again.", code="llm_guard_failed")
+
+
+def _sse(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+async def _open_example(
+    llm: LlmClient, pool: asyncpg.Pool, job: _ExampleJob, problems: list[str]
+) -> AsyncGenerator[tuple[str, str], None]:
+    deltas = llm.stream_text(
+        pool,
+        job.tenant_id,
+        model=job.model,
+        system=job.prompt.system,
+        user=job.user + _feedback(problems),
+        output=BriefExample,
+        temperature=job.prompt.temperature,
+        ref_table="brief_links",
+        ref_id=job.link_id,
+        web_search=job.research,
+        files=job.files,
+    )
+    await anext(deltas)  # 402 / 429 / 503 surface here
+    return deltas
+
+
+async def example_stream(
+    pool: asyncpg.Pool,
+    crypto: Crypto,
+    http: httpx.AsyncClient,
+    llm: LlmClient | None,
+    settings: Settings,
+    token: str,
+    body: ExampleIn,
+) -> AsyncIterator[str]:
+    """Write example / Rewrite, typed out live. Checks and errors happen before the response starts. Events:
+    {"type": "status", "status": "searching"}, {"type": "delta", "field": "subject"|"body", "text"},
+    {"type": "retry", "problems"} (the guards rejected the draft: a second attempt types out), then one
+    {"type": "done", ...ExampleOut} or {"type": "error", "error_code", "detail"}."""
+    if llm is None:
+        raise ServiceUnavailable("Gazi's AI isn't available right now.", code="llm_unavailable")
+    job = await _example_job(pool, crypto, http, settings, token, body)
+    first = await _open_example(llm, pool, job, [])
+    return _example_events(llm, pool, job, first)
+
+
+async def _example_events(
+    llm: LlmClient, pool: asyncpg.Pool, job: _ExampleJob, deltas: AsyncGenerator[tuple[str, str], None]
+) -> AsyncIterator[str]:
+    problems: list[str] = []
+    for attempt in range(2):  # one retry with the guard's findings fed back, as example() does
+        if attempt:
+            yield _sse({"type": "retry", "problems": problems})
+            try:
+                deltas = await _open_example(llm, pool, job, problems)
+            except AppError as exc:
+                yield _sse({"type": "error", "error_code": exc.error_code, "detail": exc.detail})
+                return
+        raw: list[str] = []
+        readers = {"subject": StringFieldReader("subject"), "body": StringFieldReader("body")}
+        try:
+            async for kind, value in deltas:
+                if kind == "status":
+                    yield _sse({"type": "status", "status": value})
+                    continue
+                raw.append(value)
+                for field, reader in readers.items():
+                    if text := reader.feed(value):
+                        yield _sse({"type": "delta", "field": field, "text": text})
+        except AppError as exc:
+            yield _sse({"type": "error", "error_code": exc.error_code, "detail": exc.detail})
+            return
+        finally:
+            await deltas.aclose()  # closes OpenAI's stream (browser gone or done); usage is logged there
+        try:
+            out, problems = _finished(BriefExample.model_validate_json("".join(raw)), job)
+        except ValidationError:
+            out, problems = None, ["the AI's answer couldn't be read"]
+        if out is not None:
+            yield _sse({"type": "done", **out.model_dump(mode="json")})
+            return
+    log.warning("brief.example_rejected", problems=problems, error_code="llm_guard_failed", via="stream")
+    yield _sse(
+        {
+            "type": "error",
+            "error_code": "llm_guard_failed",
+            "detail": f"Gazi's example broke the writing rules twice ({'; '.join(problems)}). Try again.",
+        }
+    )
 
 
 _UPLOADS_PER_HOUR = 30  # per link

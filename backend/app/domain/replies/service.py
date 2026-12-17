@@ -209,7 +209,7 @@ async def redraft_stream(
 
 
 async def _events(
-    deltas: AsyncGenerator[str, None],
+    deltas: AsyncGenerator[tuple[str, str], None],
     pool: asyncpg.Pool,
     queue: JobQueue,
     tenant_id: UUID,
@@ -219,7 +219,9 @@ async def _events(
     raw: list[str] = []
     reader = StringFieldReader("body")
     try:
-        async for delta in deltas:
+        async for kind, delta in deltas:
+            if kind != "text":
+                continue
             raw.append(delta)
             if text := reader.feed(delta):
                 yield _sse({"type": "delta", "text": text})
