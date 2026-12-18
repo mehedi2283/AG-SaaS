@@ -588,6 +588,19 @@ export default function CampaignBriefPage() {
                 />
                 <span className="hint">Optional. Copied on every email in the campaign.</span>
               </div>
+              <div className="field">
+                <label htmlFor="b-signature">Signature</label>
+                <textarea
+                  id="b-signature"
+                  className="input textarea"
+                  rows={4}
+                  maxLength={2000}
+                  placeholder={"Abbas Husain\nHusaina Global Inc.\n+1 312 000 0000"}
+                  value={signature}
+                  onChange={(e) => setSignature(e.target.value)}
+                />
+                <span className="hint">Added under every email. Stored encrypted.</span>
+              </div>
             </section>
 
             <section className="brief-card" aria-labelledby="s-who">
@@ -679,6 +692,25 @@ export default function CampaignBriefPage() {
                   </span>
                 )}
               </div>
+              {files.some((f) => f.purpose === "banner") && (
+                <div className="field">
+                  <label htmlFor="b-banner-pos">Banner position</label>
+                  <select
+                    id="b-banner-pos"
+                    className="input select"
+                    value={bannerPosition}
+                    onChange={(e) => setBannerPosition(e.target.value as typeof bannerPosition)}
+                  >
+                    <option value="middle">After the first paragraph (recommended)</option>
+                    <option value="top">At the top</option>
+                    <option value="bottom">Above the signature</option>
+                  </select>
+                  <span className="hint">
+                    First email only. An image at the very top makes a cold email look like an advert, so after the
+                    opening line usually does better.
+                  </span>
+                </div>
+              )}
             </section>
           </div>
 
@@ -868,38 +900,6 @@ export default function CampaignBriefPage() {
                     &quot;Use in final email&quot;, paste one in, or edit it by hand.
                   </span>
                 </div>
-                <div className="field">
-                  <label htmlFor="b-signature">Signature</label>
-                  <textarea
-                    id="b-signature"
-                    className="input textarea"
-                    rows={4}
-                    maxLength={2000}
-                    placeholder={"Abbas Husain\nHusaina Global Inc.\n+1 312 000 0000"}
-                    value={signature}
-                    onChange={(e) => setSignature(e.target.value)}
-                  />
-                  <span className="hint">Added under every email. Stored encrypted.</span>
-                </div>
-                {files.some((f) => f.purpose === "banner") && (
-                  <div className="field">
-                    <label htmlFor="b-banner-pos">Banner position</label>
-                    <select
-                      id="b-banner-pos"
-                      className="input select"
-                      value={bannerPosition}
-                      onChange={(e) => setBannerPosition(e.target.value as typeof bannerPosition)}
-                    >
-                      <option value="middle">After the first paragraph (recommended)</option>
-                      <option value="top">At the top</option>
-                      <option value="bottom">Above the signature</option>
-                    </select>
-                    <span className="hint">
-                      First email only. An image at the very top makes a cold email look like an advert, so after the
-                      opening line usually does better.
-                    </span>
-                  </div>
-                )}
               </section>
             )}
 
