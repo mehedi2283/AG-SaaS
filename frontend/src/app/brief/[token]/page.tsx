@@ -73,7 +73,11 @@ export default function CampaignBriefPage() {
   const buyer = buyers.includes(previewBuyer) ? previewBuyer : (buyers[0] ?? "");
   const [leadList, setLeadList] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [example, setExample] = useState("");
+  const [example, setExample] = useState(""); // the AI's latest draft (types out live)
+  const [versions, setVersions] = useState<string[]>([]); // every finished AI draft: Version 1, 2, 3...
+  const [finalEmail, setFinalEmail] = useState(""); // what is saved and sent: a chosen version, edited freely
+  const [signature, setSignature] = useState("");
+  const [bannerPosition, setBannerPosition] = useState<"top" | "middle" | "bottom">("middle");
   // What the example was written for; changing supplier, buyer or prompt means writing it again.
   const [exampleFor, setExampleFor] = useState<string | null>(null);
   const [research, setResearch] = useState(false);
@@ -134,7 +138,7 @@ export default function CampaignBriefPage() {
 
   const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
 
-  const current = `${supplier}|${buyer}|${prompt.trim()}|${research}|${model}|${files.map((f) => f.id).join(",")}`;
+  const current = `${supplier}|${buyer}|${prompt.trim()}|${research}|${model}|${files.filter((f) => f.purpose !== "banner").map((f) => f.id).join(",")}`; // a banner is placed by code, so adding one needs no rewrite
 
   // Uploads each picked file straight away; the example and the saved answers refer to them by id.
   async function addFiles(picked: FileList | null, purpose: BriefFile["purpose"]) {
@@ -219,8 +223,11 @@ export default function CampaignBriefPage() {
         } else if (e.type === "done") {
           finished = true;
           setExampleError(null);
-          setExample(`Subject: ${e.subject}\n\n${e.body}`);
+          const draft = `Subject: ${e.subject}\n\n${e.body}`;
+          setExample(draft);
           setFindings(e.findings);
+          setVersions((list) => [...list, draft]);
+          setFinalEmail((current) => current || draft); // start the final email from the first draft
           setExampleFor(current);
           if (revise) {
             setRevisions((list) => [...list, changes.trim()]);
@@ -306,7 +313,10 @@ export default function CampaignBriefPage() {
           example_for: pick(options.buyers, buyer),
           lead_list: pick(options.lead_lists, leadList),
           prompt: prompt.trim(),
-          example: example.trim(),
+          example: finalEmail.trim(),
+          versions,
+          banner_position: bannerPosition,
+          signature: signature.trim() || null,
           file_ids: files.map((f) => f.id),
           model: model || options.default_model,
           revisions,
@@ -665,7 +675,7 @@ export default function CampaignBriefPage() {
                   <span id="b-files-hint" className="hint">
                     {uploading
                       ? "Uploading…"
-                      : `Optional. Files for the AI: catalogue, price list, company profile (PDF, PNG or JPEG). Banners: images shown at the top of the email. Up to ${MAX_FILES} files, ${MAX_FILE_MB} MB each, ${MAX_AI_MB} MB in all. Refer to them by name in the prompt to say what each is for.`}
+                      : `Optional. Files for the AI: catalogue, price list, company profile (PDF, PNG or JPEG). Banners: images shown in the first email, where you choose. Up to ${MAX_FILES} files, ${MAX_FILE_MB} MB each, ${MAX_AI_MB} MB in all. Refer to them by name in the prompt to say what each is for.`}
                   </span>
                 )}
               </div>
@@ -746,8 +756,8 @@ export default function CampaignBriefPage() {
                 className="input textarea"
                 rows={14}
                 value={example}
-                placeholder="Choose a supplier and at least one buyer and write the prompt, then click Write example. The email appears here for you to read and edit."
-                onChange={(e) => setExample(e.target.value)}
+                readOnly
+                placeholder="Choose a supplier and at least one buyer and write the prompt, then click Write example. The AI's draft appears here; your final email goes in the box below."
                 aria-describedby="b-example-hint"
               />
               {exampleError ? (
@@ -756,8 +766,8 @@ export default function CampaignBriefPage() {
                 </span>
               ) : (
                 <span id="b-example-hint" className="hint">
-                  Uses the HubSpot details and your attachments; tick Research online to search the web too. Edit until
-                  it reads right: Gazi matches it when writing the campaign.
+                  The AI&apos;s latest draft. Ask for changes below; every draft is kept under Versions, and the one you
+                  like goes into the Final email.
                 </span>
               )}
               {example.trim() && (
@@ -788,26 +798,122 @@ export default function CampaignBriefPage() {
                     </button>
                   </div>
                   {revisions.length > 0 && (
-                    <span className="hint">Changes so far: {revisions.join(" · ")}</span>
+                    <div className="hint">
+                      Changes so far:
+                      <ol className="changes">
+                        {revisions.map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ol>
+                    </div>
                   )}
                 </div>
               )}
             </section>
 
-            {example.trim() && files.some((f) => f.purpose === "banner" && f.url) && (
+            {versions.length > 0 && (
+              <section className="brief-card" aria-labelledby="s-versions">
+                <h2 className="section-title" id="s-versions" style={{ fontSize: "var(--t-15)" }}>
+                  Versions
+                </h2>
+                <ol className="versions">
+                  {versions.map((v, i) => (
+                    <li key={i}>
+                      <details open={i === versions.length - 1}>
+                        <summary>
+                          Version {i + 1}
+                          <span className="muted small">
+                            {i === 0 ? " · first draft" : ` · after change ${i}: ${revisions[i - 1] ?? ""}`}
+                          </span>
+                        </summary>
+                        <div className="version-text">{v}</div>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button className="btn btn-quiet" type="button" onClick={() => setFinalEmail(v)}>
+                            Use in final email
+                          </button>
+                          <button
+                            className="btn btn-quiet"
+                            type="button"
+                            onClick={() => void navigator.clipboard.writeText(v)}
+                          >
+                            Copy
+                          </button>
+                        </div>
+                      </details>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+
+            {versions.length > 0 && (
+              <section className="brief-card" aria-labelledby="s-final">
+                <h2 className="brief-step" id="s-final">
+                  <span className="n" aria-hidden="true">5</span>Final email
+                </h2>
+                <div className="field">
+                  <label htmlFor="b-final" className="sr-only">
+                    Final email
+                  </label>
+                  <textarea
+                    id="b-final"
+                    className="input textarea"
+                    rows={12}
+                    value={finalEmail}
+                    onChange={(e) => setFinalEmail(e.target.value)}
+                    aria-describedby="b-final-hint"
+                  />
+                  <span id="b-final-hint" className="hint">
+                    This is the email that is saved and sent. It starts from the first version: pick another with
+                    &quot;Use in final email&quot;, paste one in, or edit it by hand.
+                  </span>
+                </div>
+                <div className="field">
+                  <label htmlFor="b-signature">Signature</label>
+                  <textarea
+                    id="b-signature"
+                    className="input textarea"
+                    rows={4}
+                    maxLength={2000}
+                    placeholder={"Abbas Husain\nHusaina Global Inc.\n+1 312 000 0000"}
+                    value={signature}
+                    onChange={(e) => setSignature(e.target.value)}
+                  />
+                  <span className="hint">Added under every email. Stored encrypted.</span>
+                </div>
+                {files.some((f) => f.purpose === "banner") && (
+                  <div className="field">
+                    <label htmlFor="b-banner-pos">Banner position</label>
+                    <select
+                      id="b-banner-pos"
+                      className="input select"
+                      value={bannerPosition}
+                      onChange={(e) => setBannerPosition(e.target.value as typeof bannerPosition)}
+                    >
+                      <option value="middle">After the first paragraph (recommended)</option>
+                      <option value="top">At the top</option>
+                      <option value="bottom">Above the signature</option>
+                    </select>
+                    <span className="hint">
+                      First email only. An image at the very top makes a cold email look like an advert, so after the
+                      opening line usually does better.
+                    </span>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {finalEmail.trim() && (
               <section className="brief-card" aria-labelledby="s-preview">
                 <h2 className="section-title" id="s-preview" style={{ fontSize: "var(--t-15)" }}>
-                  Preview with banner
+                  Preview
                 </h2>
-                <div className="email-preview">
-                  {files
-                    .filter((f) => f.purpose === "banner" && f.url)
-                    .map((f) => (
-                      // eslint-disable-next-line @next/next/no-img-element -- a plain image, as it will appear in the email
-                      <img key={f.id} src={f.url ?? ""} alt={f.name} />
-                    ))}
-                  <div style={{ whiteSpace: "pre-wrap" }}>{example}</div>
-                </div>
+                <EmailPreview
+                  text={finalEmail}
+                  banners={files.filter((f) => f.purpose === "banner" && f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
+                  position={bannerPosition}
+                  signature={signature}
+                />
               </section>
             )}
 
@@ -834,7 +940,11 @@ export default function CampaignBriefPage() {
                   {error}
                 </p>
               )}
-              <button className="btn btn-primary btn-block" type="submit" disabled={busy || !exampleReady}>
+              <button
+                className="btn btn-primary btn-block"
+                type="submit"
+                disabled={busy || !exampleReady || !finalEmail.trim()}
+              >
                 {busy ? "Saving…" : "Save campaign setup"}
               </button>
               {!exampleReady && (
@@ -915,6 +1025,40 @@ function BuyerPicker(props: { options: Choice[]; selected: string[]; onChange: (
       </div>
       <span className="hint">The campaign uses the same sender, prompt and example style for every buyer you tick.</span>
     </fieldset>
+  );
+}
+
+// The final email as the buyer will see it: the banner where it was placed, then the signature.
+function EmailPreview(props: {
+  text: string;
+  banners: { src: string; alt: string }[];
+  position: "top" | "middle" | "bottom";
+  signature: string;
+}) {
+  const [subjectLine, ...rest] = props.text.split("\n");
+  const hasSubject = subjectLine.toLowerCase().startsWith("subject:");
+  const paragraphs = (hasSubject ? rest : [subjectLine, ...rest]).join("\n").trim().split(/\n\s*\n/);
+  const images = props.banners.map((b) => (
+    // eslint-disable-next-line @next/next/no-img-element -- a plain image, as it will appear in the email
+    <img key={b.src} src={b.src} alt={b.alt} />
+  ));
+  return (
+    <div className="email-preview">
+      {hasSubject && <strong>{subjectLine.replace(/^subject:\s*/i, "")}</strong>}
+      {props.position === "top" && images}
+      {paragraphs.map((p, i) => (
+        <div key={i} style={{ whiteSpace: "pre-wrap" }}>
+          {p}
+          {i === 0 && props.position === "middle" && images.length > 0 && <div style={{ marginTop: 14 }}>{images}</div>}
+        </div>
+      ))}
+      {props.position === "bottom" && images}
+      {props.signature.trim() && (
+        <div className="muted" style={{ whiteSpace: "pre-wrap" }}>
+          {props.signature.trim()}
+        </div>
+      )}
+    </div>
   );
 }
 

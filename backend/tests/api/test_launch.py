@@ -126,7 +126,11 @@ async def test_launch_creates_the_campaign_and_pushes_leads_with_variables(
     variables = leads[0]["custom_variables"]
     assert set(variables) == {"custom_subject_1", "personalization_1", "custom_subject_2", "personalization_2"}
     first = variables["personalization_1"]
-    assert first.startswith('<p><img src="https://app.example.com/api/public/files/banner-token"')  # banner on top
+    # banner after the first paragraph by default (a cold email that opens with an image reads as marketing)
+    assert (
+        first.startswith("<p>Hi Ana")
+        and '</p><p><img src="https://app.example.com/api/public/files/banner-token"' in first
+    )
     follow_up = variables["personalization_2"]
     assert "banner-token" not in follow_up  # follow-ups never get the banner
     assert follow_up.startswith("<p>") and "Export Manager, Gazi Textiles" in follow_up

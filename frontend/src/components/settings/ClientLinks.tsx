@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { api, errorMessage } from "@/lib/api";
+import { api, errorMessage, type Sender } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -177,6 +177,9 @@ function Answer({ submission }: { submission: Submission }) {
     lead_list: { name: string };
     prompt: string;
     example?: string | null;
+    versions?: string[];
+    banner_position?: string;
+    has_signature?: boolean;
     model?: string | null;
   };
   return (
@@ -209,8 +212,39 @@ function Answer({ submission }: { submission: Submission }) {
       )}
       {p.example && (
         <>
-          <dt>Example</dt>
+          <dt>Final email</dt>
           <dd style={{ whiteSpace: "pre-wrap" }}>{p.example}</dd>
+        </>
+      )}
+      {p.versions && p.versions.length > 0 && (
+        <>
+          <dt>AI versions</dt>
+          <dd>
+            {p.versions.map((v, i) => (
+              <details key={i}>
+                <summary>Version {i + 1}</summary>
+                <div style={{ whiteSpace: "pre-wrap" }}>{v}</div>
+              </details>
+            ))}
+          </dd>
+        </>
+      )}
+      {p.banner_position && (
+        <>
+          <dt>Banner position</dt>
+          <dd>
+            {{ top: "At the top", middle: "After the first paragraph", bottom: "Above the signature" }[
+              p.banner_position
+            ] ?? p.banner_position}
+          </dd>
+        </>
+      )}
+      {p.has_signature && (
+        <>
+          <dt>Signature</dt>
+          <dd>
+            Provided (stored encrypted). <SignatureToSender submissionId={submission.id} />
+          </dd>
         </>
       )}
       {submission.files && submission.files.length > 0 && (
@@ -260,4 +294,64 @@ async function download(fileId: string, name: string) {
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   a.click();
   URL.revokeObjectURL(url);
+}
+
+// The client's signature is never shown; an admin copies it onto a sender, whose signature launch adds to every email.
+function SignatureToSender({ submissionId }: { submissionId: string }) {
+  const { toast } = useWorkspace();
+  const [senders, setSenders] = useState<Sender[] | null>(null);
+  const [senderId, setSenderId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function open() {
+    try {
+      const list = await api<Sender[]>("/v1/sender-identities");
+      setSenders(list);
+      setSenderId(list[0]?.id ?? "");
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    }
+  }
+
+  async function copy() {
+    setBusy(true);
+    try {
+      const s = await api<Sender>(`/v1/brief-submissions/${submissionId}/signature-to-sender`, {
+        method: "POST",
+        body: JSON.stringify({ sender_id: senderId }),
+      });
+      toast(`Signature saved on ${s.display_name}.`);
+      setSenders(null);
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (senders === null)
+    return (
+      <button className="btn btn-quiet" type="button" onClick={() => void open()}>
+        Use as a sender&apos;s signature
+      </button>
+    );
+  if (senders.length === 0) return <span className="muted small">Add a sender in Settings first.</span>;
+  return (
+    <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+      <label htmlFor={`sig-${submissionId}`} className="sr-only">
+        Sender
+      </label>
+      <select id={`sig-${submissionId}`} className="input select" value={senderId} onChange={(e) => setSenderId(e.target.value)}>
+        {senders.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.display_name}
+            {s.has_signature ? " (replaces its signature)" : ""}
+          </option>
+        ))}
+      </select>
+      <button className="btn" type="button" disabled={busy || !senderId} onClick={() => void copy()}>
+        Save signature
+      </button>
+    </span>
+  );
 }

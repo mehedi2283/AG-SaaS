@@ -91,7 +91,7 @@ async def test_example_types_out_live_and_finishes_with_the_findings(
     assert typed == {"subject": GOOD["subject"], "body": GOOD["body"]}
     assert len([e for e in got if e["type"] == "delta"]) > 4  # several pieces, not one block
     done = got[-1]
-    assert done["type"] == "done" and done["body"] == GOOD["body"] and done["prompt_version"] == 4
+    assert done["type"] == "done" and done["body"] == GOOD["body"] and done["prompt_version"] == 5
     assert done["findings"] == [{"fact": "Foodco sells organic food.", "source": "HubSpot"}]
     path, request = sent[0]
     assert path == "/v1/chat/completions" and request["stream"] is True

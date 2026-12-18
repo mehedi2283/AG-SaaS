@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import psycopg
 import pytest
 from pydantic import SecretStr
 
@@ -264,7 +265,7 @@ async def test_example_is_written_from_both_companies_and_the_prompt(bapi: Harne
     assert r.json()["findings"] == [
         {"fact": "Foodco opened 12 stores in 2026.", "source": "https://foodco.example/news"}
     ]
-    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 4
+    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 5
     assert len(llm.calls) == 2 and "broke these rules" in llm.calls[1]["user"]
     user = llm.calls[0]["user"]
     assert "Mention our organic range." in user and "name: Jindal Home" in user
@@ -348,7 +349,7 @@ async def test_research_and_files_go_to_openai_responses(
     }
     r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 4
+    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 5
     assert r.json()["findings"][0]["source"] == "https://foodco.example/about"
     assert "findings" in sent_schema(OPENAI_BODIES[0])
     sent = OPENAI_BODIES[0]
@@ -433,3 +434,63 @@ async def test_files_too_big_for_the_ai_together_are_refused(bapi: Harness, seed
     body = {"supplier_id": "2", "buyer_id": "1", "prompt": "Hi", "file_ids": ids}
     r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
     assert r.status_code == 422 and r.json()["error_code"] == "files_too_large_for_ai"
+
+
+async def test_the_client_signature_is_stored_encrypted_never_in_the_answers(
+    bapi: Harness, seed: Seed, superuser: psycopg.Connection
+) -> None:
+    from app.core.crypto import Sealed
+    from app.domain.briefs.service import signature_aad
+
+    headers, token = await _link(bapi, seed)
+    signature = "Abbas Husain\nHusaina Global Inc.\n+1 312 555 0100"
+    body = _brief(sender="personal", signature=signature, banner_position="bottom", versions=["v1", "v2"])
+    assert (await bapi.client.post(f"/public/brief/{token}", json=body)).status_code == 201
+    sub = (await bapi.client.get("/v1/brief-submissions", headers=headers)).json()[0]
+    payload = sub["payload"]
+    assert payload["has_signature"] is True and "signature" not in payload and "+1 312" not in json.dumps(payload)
+    assert payload["banner_position"] == "bottom" and payload["versions"] == ["v1", "v2"]
+
+    row = superuser.execute(
+        "select s.tenant_id, s.signature_ciphertext, s.signature_nonce, t.wrapped_dek from public.brief_submissions s"
+        " join public.tenants t on t.id = s.tenant_id where s.id = %s",
+        [sub["id"]],
+    ).fetchone()
+    assert row is not None and b"+1 312" not in bytes(row[1])
+    plain = bapi.crypto.decrypt(
+        bytes(row[3]), Sealed(bytes(row[1]), bytes(row[2])), signature_aad(row[0], UUID(sub["id"]))
+    )
+    assert plain.decode() == signature
+
+
+async def test_an_admin_copies_the_client_signature_onto_a_sender(
+    bapi: Harness, seed: Seed, superuser: psycopg.Connection
+) -> None:
+    from app.core.crypto import Sealed
+    from app.domain.senders.service import signature_aad
+
+    headers, token = await _link(bapi, seed)
+    assert (await bapi.client.post(f"/public/brief/{token}", json=_brief(sender="personal"))).status_code == 201
+    signature = "Abbas Husain\nHusaina Global Inc."
+    body = _brief(sender="personal", signature=signature)
+    assert (await bapi.client.post(f"/public/brief/{token}", json=body)).status_code == 201
+    with_sig, without = (await bapi.client.get("/v1/brief-submissions", headers=headers)).json()
+    sender = (await bapi.client.post("/v1/sender-identities", json={"display_name": "Abbas"}, headers=headers)).json()
+
+    path = "/v1/brief-submissions/{}/signature-to-sender"
+    r = await bapi.client.post(path.format(without["id"]), json={"sender_id": sender["id"]}, headers=headers)
+    assert r.status_code == 404 and r.json()["error_code"] == "no_signature"
+    r = await bapi.client.post(path.format(with_sig["id"]), json={"sender_id": sender["id"]}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["has_signature"] is True and "Husaina" not in r.text
+
+    row = superuser.execute(
+        "select s.tenant_id, s.signature_ciphertext, s.signature_nonce, t.wrapped_dek from public.sender_identities s"
+        " join public.tenants t on t.id = s.tenant_id where s.id = %s",
+        [sender["id"]],
+    ).fetchone()
+    assert row is not None
+    plain = bapi.crypto.decrypt(
+        bytes(row[3]), Sealed(bytes(row[1]), bytes(row[2])), signature_aad(row[0], UUID(sender["id"]))
+    )
+    assert plain.decode() == signature

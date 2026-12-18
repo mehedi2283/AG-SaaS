@@ -219,6 +219,8 @@ export type AdminActivity = {
 export type Channel = "email" | "linkedin";
 export type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
+export type BannerPosition = "top" | "middle" | "bottom";
+
 export type Campaign = {
   id: string;
   name: string;
@@ -231,6 +233,7 @@ export type Campaign = {
   offer_details: string | null;
   attachment_url: string | null;
   banner_url: string | null;
+  banner_position: BannerPosition;
   report_emails: string[];
   timezone: string;
   sending_days: Day[];

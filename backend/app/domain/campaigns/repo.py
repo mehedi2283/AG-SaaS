@@ -21,7 +21,8 @@ _COUNTS = """
 """
 _FIELDS = (
     "c.id, c.name, c.channel, c.status, c.launch_status, c.launch_error, c.launched_at, c.offer_summary,"
-    " c.offer_details, c.attachment_url, c.banner_url, c.report_emails, c.timezone, c.sending_days, c.send_from,"
+    " c.offer_details, c.attachment_url, c.banner_url, c.banner_position,"
+    " c.report_emails, c.timezone, c.sending_days, c.send_from,"
     " c.send_to, c.daily_limit, c.sender_identity_id, c.created_at, c.updated_at"
 )
 COUNT_KEYS = (

@@ -36,8 +36,24 @@ def banner_block(banner_url: str | None) -> str:
     return f'<p><img src="{src}" alt="" width="600" style="max-width:100%;height:auto;" /></p>'
 
 
-def email_body(text: str, signature: str | None, image_url: str | None, banner_url: str | None = None) -> str:
-    return banner_block(banner_url) + to_html(text) + signature_block(signature, image_url)
+def email_body(
+    text: str,
+    signature: str | None,
+    image_url: str | None,
+    banner_url: str | None = None,
+    banner_position: str = "middle",
+) -> str:
+    """The email's HTML. A banner goes at the top, after the first paragraph ("middle", the default: a cold email
+    that opens with an image reads as marketing), or at the bottom just above the signature."""
+    body, banner = to_html(text), banner_block(banner_url)
+    if banner and banner_position == "middle" and "</p>" in body:
+        first_end = body.index("</p>") + len("</p>")
+        body = body[:first_end] + banner + body[first_end:]
+    elif banner and banner_position == "bottom":
+        body = body + banner
+    else:
+        body = banner + body
+    return body + signature_block(signature, image_url)
 
 
 def linkedin_body(text: str) -> str:
