@@ -460,9 +460,119 @@ export default function CampaignBriefPage() {
           style={tab === "setup" ? undefined : { display: "none" }} // kept mounted so the answers survive a tab switch
         >
           <div className="brief-main">
+            <section className="brief-card" aria-labelledby="s-who">
+              <h2 className="brief-step" id="s-who">
+                <span className="n" aria-hidden="true">1</span>Who it&apos;s from and to
+              </h2>
+              <div className="field-row">
+                <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.suppliers} />
+                <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
+              </div>
+              <BuyerPicker options={options.buyers} selected={buyers} onChange={setBuyers} />
+            </section>
+
+            <section className="brief-card" aria-labelledby="s-how">
+              <h2 className="brief-step" id="s-how">
+                <span className="n" aria-hidden="true">2</span>How Gazi should write
+              </h2>
+              <div className="field">
+                <label htmlFor="b-prompt">Prompt</label>
+                <textarea
+                  id="b-prompt"
+                  className="input textarea"
+                  rows={9}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                />
+                <span className="hint">The angle, the tone, what to mention and what to avoid.</span>
+              </div>
+
+              <div className="field">
+                <span style={{ fontSize: "var(--t-14)", fontWeight: 500 }}>Attachments</span>
+                {files.length > 0 && (
+                  <ul className="chips" aria-label="Attached files">
+                    {files.map((f) => (
+                      <li key={f.id} className="chip">
+                        {f.purpose === "banner" && <strong>Banner · </strong>}
+                        {f.name}
+                        <button
+                          type="button"
+                          className="link-button"
+                          aria-label={`Remove ${f.name}`}
+                          onClick={() => setFiles((list) => list.filter((x) => x.id !== f.id))}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="file-pick">
+                  <label htmlFor="b-files">Files for the AI to read</label>
+                  <input
+                    id="b-files"
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg"
+                    multiple
+                    disabled={uploading || files.length >= MAX_FILES}
+                    onChange={(e) => {
+                      void addFiles(e.target.files, "reference");
+                      e.target.value = "";
+                    }}
+                    aria-describedby="b-files-hint"
+                  />
+                </div>
+                <div className="file-pick">
+                  <label htmlFor="b-banners">Banner images for the email</label>
+                  <input
+                    id="b-banners"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    multiple
+                    disabled={uploading || files.length >= MAX_FILES}
+                    onChange={(e) => {
+                      void addFiles(e.target.files, "banner");
+                      e.target.value = "";
+                    }}
+                    aria-describedby="b-files-hint"
+                  />
+                </div>
+                {fileError ? (
+                  <span id="b-files-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
+                    {fileError}
+                  </span>
+                ) : (
+                  <span id="b-files-hint" className="hint">
+                    {uploading
+                      ? "Uploading…"
+                      : `Optional. Files for the AI: catalogue, price list, company profile (PDF, PNG or JPEG). Banners: images shown in the first email, where you choose. Up to ${MAX_FILES} files, ${MAX_FILE_MB} MB each, ${MAX_AI_MB} MB in all. Refer to them by name in the prompt to say what each is for.`}
+                  </span>
+                )}
+              </div>
+              {files.some((f) => f.purpose === "banner") && (
+                <div className="field">
+                  <label htmlFor="b-banner-pos">Banner position</label>
+                  <select
+                    id="b-banner-pos"
+                    className="input select"
+                    value={bannerPosition}
+                    onChange={(e) => setBannerPosition(e.target.value as typeof bannerPosition)}
+                  >
+                    <option value="middle">After the first paragraph (recommended)</option>
+                    <option value="top">At the top</option>
+                    <option value="bottom">Above the signature</option>
+                  </select>
+                  <span className="hint">
+                    First email only. An image at the very top makes a cold email look like an advert, so after the
+                    opening line usually does better.
+                  </span>
+                </div>
+              )}
+            </section>
+
             <section className="brief-card" aria-labelledby="s-sender">
               <h2 className="brief-step" id="s-sender">
-                <span className="n" aria-hidden="true">1</span>Sender
+                <span className="n" aria-hidden="true">3</span>Sender
               </h2>
               <fieldset className="field">
                 <legend className="sr-only">Email sender</legend>
@@ -601,116 +711,6 @@ export default function CampaignBriefPage() {
                 />
                 <span className="hint">Added under every email. Stored encrypted.</span>
               </div>
-            </section>
-
-            <section className="brief-card" aria-labelledby="s-who">
-              <h2 className="brief-step" id="s-who">
-                <span className="n" aria-hidden="true">2</span>Who it&apos;s from and to
-              </h2>
-              <div className="field-row">
-                <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.suppliers} />
-                <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
-              </div>
-              <BuyerPicker options={options.buyers} selected={buyers} onChange={setBuyers} />
-            </section>
-
-            <section className="brief-card" aria-labelledby="s-how">
-              <h2 className="brief-step" id="s-how">
-                <span className="n" aria-hidden="true">3</span>How Gazi should write
-              </h2>
-              <div className="field">
-                <label htmlFor="b-prompt">Prompt</label>
-                <textarea
-                  id="b-prompt"
-                  className="input textarea"
-                  rows={9}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-                <span className="hint">The angle, the tone, what to mention and what to avoid.</span>
-              </div>
-
-              <div className="field">
-                <span style={{ fontSize: "var(--t-14)", fontWeight: 500 }}>Attachments</span>
-                {files.length > 0 && (
-                  <ul className="chips" aria-label="Attached files">
-                    {files.map((f) => (
-                      <li key={f.id} className="chip">
-                        {f.purpose === "banner" && <strong>Banner · </strong>}
-                        {f.name}
-                        <button
-                          type="button"
-                          className="link-button"
-                          aria-label={`Remove ${f.name}`}
-                          onClick={() => setFiles((list) => list.filter((x) => x.id !== f.id))}
-                        >
-                          ×
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="file-pick">
-                  <label htmlFor="b-files">Files for the AI to read</label>
-                  <input
-                    id="b-files"
-                    type="file"
-                    accept="application/pdf,image/png,image/jpeg"
-                    multiple
-                    disabled={uploading || files.length >= MAX_FILES}
-                    onChange={(e) => {
-                      void addFiles(e.target.files, "reference");
-                      e.target.value = "";
-                    }}
-                    aria-describedby="b-files-hint"
-                  />
-                </div>
-                <div className="file-pick">
-                  <label htmlFor="b-banners">Banner images for the email</label>
-                  <input
-                    id="b-banners"
-                    type="file"
-                    accept="image/png,image/jpeg"
-                    multiple
-                    disabled={uploading || files.length >= MAX_FILES}
-                    onChange={(e) => {
-                      void addFiles(e.target.files, "banner");
-                      e.target.value = "";
-                    }}
-                    aria-describedby="b-files-hint"
-                  />
-                </div>
-                {fileError ? (
-                  <span id="b-files-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
-                    {fileError}
-                  </span>
-                ) : (
-                  <span id="b-files-hint" className="hint">
-                    {uploading
-                      ? "Uploading…"
-                      : `Optional. Files for the AI: catalogue, price list, company profile (PDF, PNG or JPEG). Banners: images shown in the first email, where you choose. Up to ${MAX_FILES} files, ${MAX_FILE_MB} MB each, ${MAX_AI_MB} MB in all. Refer to them by name in the prompt to say what each is for.`}
-                  </span>
-                )}
-              </div>
-              {files.some((f) => f.purpose === "banner") && (
-                <div className="field">
-                  <label htmlFor="b-banner-pos">Banner position</label>
-                  <select
-                    id="b-banner-pos"
-                    className="input select"
-                    value={bannerPosition}
-                    onChange={(e) => setBannerPosition(e.target.value as typeof bannerPosition)}
-                  >
-                    <option value="middle">After the first paragraph (recommended)</option>
-                    <option value="top">At the top</option>
-                    <option value="bottom">Above the signature</option>
-                  </select>
-                  <span className="hint">
-                    First email only. An image at the very top makes a cold email look like an advert, so after the
-                    opening line usually does better.
-                  </span>
-                </div>
-              )}
             </section>
           </div>
 
@@ -878,44 +878,7 @@ export default function CampaignBriefPage() {
               </section>
             )}
 
-            {versions.length > 0 && (
-              <section className="brief-card" aria-labelledby="s-final">
-                <h2 className="brief-step" id="s-final">
-                  <span className="n" aria-hidden="true">5</span>Final email
-                </h2>
-                <div className="field">
-                  <label htmlFor="b-final" className="sr-only">
-                    Final email
-                  </label>
-                  <textarea
-                    id="b-final"
-                    className="input textarea"
-                    rows={12}
-                    value={finalEmail}
-                    onChange={(e) => setFinalEmail(e.target.value)}
-                    aria-describedby="b-final-hint"
-                  />
-                  <span id="b-final-hint" className="hint">
-                    This is the email that is saved and sent. It starts from the first version: pick another with
-                    &quot;Use in final email&quot;, paste one in, or edit it by hand.
-                  </span>
-                </div>
-              </section>
-            )}
 
-            {finalEmail.trim() && (
-              <section className="brief-card" aria-labelledby="s-preview">
-                <h2 className="section-title" id="s-preview" style={{ fontSize: "var(--t-15)" }}>
-                  Preview
-                </h2>
-                <EmailPreview
-                  text={finalEmail}
-                  banners={files.filter((f) => f.purpose === "banner" && f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
-                  position={bannerPosition}
-                  signature={signature}
-                />
-              </section>
-            )}
 
             {findings.length > 0 && (
               <section className="brief-card" aria-labelledby="s-findings">
@@ -933,8 +896,49 @@ export default function CampaignBriefPage() {
                 <span className="hint">Check these before saving. Facts from the web can be out of date.</span>
               </section>
             )}
+          </aside>
 
-            <div className="brief-card">
+          <div className="brief-wide">
+            <div className="brief-final">
+              {versions.length > 0 && (
+                <section className="brief-card" aria-labelledby="s-final">
+                  <h2 className="brief-step" id="s-final">
+                    <span className="n" aria-hidden="true">5</span>Final email
+                  </h2>
+                  <div className="field">
+                    <label htmlFor="b-final" className="sr-only">
+                      Final email
+                    </label>
+                    <textarea
+                      id="b-final"
+                      className="input textarea"
+                      rows={12}
+                      value={finalEmail}
+                      onChange={(e) => setFinalEmail(e.target.value)}
+                      aria-describedby="b-final-hint"
+                    />
+                    <span id="b-final-hint" className="hint">
+                      This is the email that is saved and sent. It starts from the first version: pick another with
+                      &quot;Use in final email&quot;, paste one in, or edit it by hand.
+                    </span>
+                  </div>
+                </section>
+              )}
+              {finalEmail.trim() && (
+                <section className="brief-card" aria-labelledby="s-preview">
+                  <h2 className="section-title" id="s-preview" style={{ fontSize: "var(--t-15)" }}>
+                    Preview
+                  </h2>
+                  <EmailPreview
+                    text={finalEmail}
+                    banners={files.filter((f) => f.purpose === "banner" && f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
+                    position={bannerPosition}
+                    signature={signature}
+                  />
+                </section>
+              )}
+            </div>
+            <div className="brief-card brief-save">
               {error && (
                 <p className="notice notice-error" role="alert">
                   {error}
@@ -955,7 +959,7 @@ export default function CampaignBriefPage() {
                 </p>
               )}
             </div>
-          </aside>
+          </div>
         </form>
       </main>
     </div>
