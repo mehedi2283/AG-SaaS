@@ -60,7 +60,10 @@ class BriefIn(BaseModel):
     example_for: Choice | None = None  # the buyer the example was written for (one of buyers)
     lead_list: Choice
     prompt: str = Field(min_length=1, max_length=5000)
-    example: str = Field(min_length=1, max_length=10000)  # written with "Write example" and checked by the client
+    example: str = Field(min_length=1, max_length=10000)  # the final email: chosen from the versions, maybe edited
+    versions: list[Annotated[str, Field(max_length=10000)]] = Field(default_factory=list, max_length=30)  # AI drafts
+    banner_position: Literal["top", "middle", "bottom"] = "middle"  # top / after the first paragraph / above signature
+    signature: str | None = Field(default=None, max_length=2000)  # stored encrypted, never in the payload (rule 2)
     file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
     model: str | None = Field(default=None, max_length=60)  # the model the example was written with
     revisions: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=30)
@@ -115,3 +118,8 @@ class BriefSubmissionOut(BaseModel):
     payload: dict[str, Any]
     files: list[BriefFileOut]
     created_at: datetime
+
+
+class SignatureToSender(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sender_id: UUID

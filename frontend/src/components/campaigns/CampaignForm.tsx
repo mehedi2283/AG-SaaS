@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { DAY_LABEL } from "@/components/campaigns/labels";
-import { api, errorMessage, type Campaign, type Channel, type Day, type Sender } from "@/lib/api";
+import { api, errorMessage, type BannerPosition, type Campaign, type Channel, type Day, type Sender } from "@/lib/api";
 
 const DAYS: Day[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
@@ -14,6 +14,7 @@ export type CampaignValues = {
   offer_details: string | null;
   attachment_url: string | null;
   banner_url: string | null;
+  banner_position: BannerPosition;
   report_emails: string[];
   timezone: string;
   sending_days: Day[];
@@ -51,6 +52,7 @@ export function CampaignForm({
   const [details, setDetails] = useState(initial?.offer_details ?? "");
   const [attachment, setAttachment] = useState(initial?.attachment_url ?? "");
   const [banner, setBanner] = useState(initial?.banner_url ?? "");
+  const [bannerPosition, setBannerPosition] = useState<BannerPosition>(initial?.banner_position ?? "middle");
   const [reportEmails, setReportEmails] = useState((initial?.report_emails ?? []).join(", "));
   const [timezone, setTimezone] = useState(
     initial?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
@@ -85,6 +87,7 @@ export function CampaignForm({
       offer_details: details.trim() || null,
       attachment_url: attachment.trim() || null,
       banner_url: banner.trim() || null,
+      banner_position: bannerPosition,
       report_emails: reportEmails
         .split(/[,\s]+/)
         .map((e) => e.trim())
@@ -260,10 +263,25 @@ export function CampaignForm({
           onChange={(e) => setBanner(e.target.value)}
         />
         <span className="hint">
-          A PNG or JPEG shown at the top of the first email only (follow-ups stay plain). Paste a banner link from a
+          A PNG or JPEG shown in the first email only (follow-ups stay plain). Paste a banner link from a
           client&apos;s answers, or any https image address. Keep it small: images can push emails towards spam.
         </span>
       </div>
+      {banner.trim() && (
+        <div className="field">
+          <label htmlFor="c-banner-pos">Banner position</label>
+          <select
+            id="c-banner-pos"
+            className="input select"
+            value={bannerPosition}
+            onChange={(e) => setBannerPosition(e.target.value as BannerPosition)}
+          >
+            <option value="middle">After the first paragraph (recommended)</option>
+            <option value="top">At the top</option>
+            <option value="bottom">Above the signature</option>
+          </select>
+        </div>
+      )}
       <div className="field">
         <label htmlFor="c-reports">Weekly report goes to</label>
         <input

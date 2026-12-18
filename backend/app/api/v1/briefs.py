@@ -6,10 +6,12 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps import tenant_db
+from app.api.deps import get_crypto, tenant_db
 from app.core.auth import TenantContext, current_tenant, require_role
+from app.core.crypto import Crypto
 from app.domain.briefs import service
-from app.domain.briefs.schemas import BriefLinkCreated, BriefLinkIn, BriefLinkOut, BriefSubmissionOut
+from app.domain.briefs.schemas import BriefLinkCreated, BriefLinkIn, BriefLinkOut, BriefSubmissionOut, SignatureToSender
+from app.domain.senders.schemas import SenderOut
 
 router = APIRouter(tags=["client links"])
 
@@ -47,6 +49,17 @@ async def list_submissions(
     conn: asyncpg.Connection = Depends(tenant_db),
 ) -> list[BriefSubmissionOut]:
     return await service.list_submissions(conn, link_id)
+
+
+@router.post("/brief-submissions/{submission_id}/signature-to-sender")
+async def signature_to_sender(
+    submission_id: UUID,
+    body: SignatureToSender,
+    ctx: TenantContext = Depends(require_role("admin")),
+    conn: asyncpg.Connection = Depends(tenant_db),
+    crypto: Crypto = Depends(get_crypto),
+) -> SenderOut:
+    return await service.signature_to_sender(conn, ctx, crypto, submission_id, body.sender_id)
 
 
 @router.get("/brief-files/{file_id}")

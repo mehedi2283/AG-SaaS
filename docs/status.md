@@ -8,7 +8,7 @@ Last updated: 2026-11-29 (first production install and deploy pipeline).
 
 ## Where things stand
 
-Every v1 area is built, with 341 backend tests (RLS, API, jobs with recorded provider responses), ruff + strict
+Every v1 area is built, with 427 backend tests (RLS, API, jobs with recorded provider responses), ruff + strict
 mypy clean, and the frontend type-checked and linted. Everything is pushed to `main` (2026-11-20); pushing needs the owner's go-ahead each time (the owner must
 approve pushing to `main`).
 
@@ -36,6 +36,7 @@ approve pushing to `main`).
 | Client feedback 2026-12-17: files 25 MB (5 per setup/search, 30 MB sent to the AI at once), banner images (public at /api/public/files/<token>, previewed above the example; not yet in sent campaign emails), Change something → Rewrite (revisions saved with answers) | Done | Tests; browser-checked with a faked API. Host Nginx: 11m → 26m |
 | Streamed manual Redraft on the Replies desk (`POST /v1/replies/{id}/redraft/stream`, SSE; Stop button). Incoming replies still draft through the `draft_reply` job | Done (2026-12-17) | Tests with a recorded OpenAI SSE stream (happy path, guard hold, 402 quota, 429 rate limit, 404 other workspace, usage row, closed stream); browser-checked with a faked API. **Not yet tried against real OpenAI streaming** |
 | Streamed Write example / Rewrite on client pages (`POST /public/brief/{token}/example/stream`; chat completions, or the Responses API with research/files: "Searching the web…" status, typed subject + body, one live retry on a guard hit, Stop) | Done (2026-12-17) | Tests with recorded OpenAI streams (both APIs, retry, 402, 404, usage rows); browser-checked against a slow local stream. **Not yet tried against real OpenAI** |
+| Client feedback 2026-12-18: every AI draft kept as Version 1, 2, … (Use in final email / Copy); separate editable **Final email** (saved as `example`, what gets sent); changes numbered; **signature** on the client page (envelope-encrypted on `brief_submissions`, never returned; admin copies it onto a sender via `POST /v1/brief-submissions/{id}/signature-to-sender`, function `app.brief_signature`); **banner position** top / after first paragraph (default) / above signature, on campaigns (`banner_position`) and in client answers; banners now go into sent step-1 emails; prompts rewritten with shared cold-email craft rules (`brief_example` v5, `email_step` v3) | Done | 427 tests; browser-checked with a faked API. Attachments: Instantly's API can't attach files (catalogue offered in words, `attachment_url` link added by code in interested/question replies) |
 | Screens | Built | Each page compiles on the dev server; **not yet clicked through in a browser** |
 
 ## Before going live

@@ -462,6 +462,10 @@ label.btn.is-busy { opacity: 0.55; pointer-events: none; }
 .file-pick label { font-size: var(--t-13); color: var(--ink-2); font-weight: 400; }
 .email-preview { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--rule); border-radius: var(--radius); }
 .email-preview img { max-width: 100%; height: auto; border-radius: 4px; }
+.changes { margin: 4px 0 0; padding-left: 20px; }
+.versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.versions summary { cursor: pointer; font-weight: 500; font-size: var(--t-14); }
+.version-text { white-space: pre-wrap; font-size: var(--t-14); margin: 10px 0; padding: 12px; border: 1px solid var(--rule); border-radius: var(--radius); }
 .checklist {
   display: grid; gap: 8px; max-height: 240px; overflow-y: auto; padding: 10px 12px;
   border: 1px solid var(--rule-strong); border-radius: var(--radius);

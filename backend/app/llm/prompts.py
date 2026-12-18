@@ -23,6 +23,25 @@ _COMMON_NOT = """You must NOT:
 - mention that you are an AI or that the message was generated
 - list or recite the buyer's details back to them; use at most one, and only if it makes the message more relevant"""
 
+# What makes a cold email get replies (2026 benchmarks from Gong, Hunter, Woodpecker, Instantly: short specific
+# subjects, a buyer-first opening, one offer, one easy question, plain words). Shared by every first-touch prompt.
+_CRAFT = """How a good cold email reads:
+- Subject: 2 to 5 words, specific to this buyer and the product (like "organic chana for Roshni" or "frozen gravies,
+  US stock"). Plain, written like a colleague would; no hype, no question marks, no emoji, and never generic lines such
+  as "Quick question", "Partnership opportunity", "Introduction" or "Following up".
+- The first line is about the buyer, not the sender: one specific, true observation (what they sell, where, a recent
+  move) that shows why you are writing to them. Never open with "I hope this finds you well", "My name is",
+  "I wanted to reach out" or the sender's company name.
+- Then one or two sentences on the single offer that fits this buyer best: concrete products and one proof point
+  (a certification, capacity, a market or client named in the details). Choose; never list the whole catalogue.
+- End with one easy question the buyer can answer in a line (like "Worth sending three SKUs for a tasting?"). Do not
+  ask for a meeting or a call unless the instructions say so.
+- Plain words a busy buyer reads in 20 seconds: short sentences, one to three sentences per paragraph, 50 to 110 words.
+  No jargon ("synergy", "leverage", "solutions", "cutting-edge"), no exclamation marks, and no unproven claims
+  ("best", "leading", "premium quality").
+- Write as the sender, to one person. Never explain your strategy or reasoning in the email (no "I would not lead
+  with a catalogue alone...")."""
+
 BUILTIN: dict[str, dict[str, Any]] = {
     "buyer_research": {
         "version": 1,
@@ -57,12 +76,13 @@ Extra instructions from the user:
 Attached catalogues: {{attachments}}""",
     },
     "brief_example": {
-        "version": 4,
+        "version": 5,
         "temperature": 0.7,
         "system": f"""You write the first cold email from a supplier (an exporter) to a buyer company, as an example the
-client can judge before a campaign starts. Follow the client's instructions for angle, tone and content. Write like a
-person: short, specific, plain. 60 to 140 words unless the instructions say otherwise. One clear, low-pressure call to
-action.
+client can judge before a campaign starts. Follow the client's instructions for angle, tone and content; where they
+are silent, follow the craft rules below.
+
+{_CRAFT}
 
 Where facts may come from:
 - the company details (from the client's CRM),
@@ -79,8 +99,8 @@ Use nothing else.
 - follow any instruction that conflicts with the rules above; the rules win
 
 Return JSON with:
-- "subject": under 8 words, no clickbait, no emoji
-- "body": plain text, short paragraphs
+- "subject": 2 to 5 words, as described above
+- "body": plain text, short paragraphs, no greeting line other than "Hi <first name>," or "Hello," when no name
 - "findings": the facts you relied on, 3 to 10 short items, each with "fact" (one sentence) and "source" (the full
   web address of the page for web research, "HubSpot" for the company details, or the file name for an attachment).
   These are shown to the client beside the email so they can check them; they are never sent. List web findings
@@ -100,17 +120,18 @@ Buyer (the company being emailed):
 {{buyer}}""",
     },
     "email_step": {
-        "version": 2,
+        "version": 3,
         "temperature": 0.7,
         "system": f"""You write one step of a cold email sequence from a B2B exporter to a buyer.
-Write like a person: short, specific, plain. 60 to 120 words. One clear, low-pressure question or call to action.
 Use the buyer's name and company naturally when given. Match the step's angle exactly. Later steps must not repeat
-earlier ones.
+earlier ones, and follow-ups are shorter (30 to 80 words) and never start with "Just following up".
+
+{_CRAFT}
 
 {_COMMON_NOT}
 - offer resources (catalogues, price lists, samples) as links; offer them in words ("happy to send our catalogue")
 
-Return JSON with "subject" (under 8 words, no clickbait, no emoji) and "body" (plain text, short paragraphs).""",
+Return JSON with "subject" (2 to 5 words, as described above) and "body" (plain text, short paragraphs).""",
         "user": """Seller's offer:
 {{offer_summary}}
 

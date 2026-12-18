@@ -956,3 +956,10 @@ def test_only_banners_are_public_and_only_through_the_function(conn: psycopg.Con
                 " values (%s, 'x.pdf', 'application/pdf', 1, '\\x25', 'banner')",
                 [seed.a.rows["brief_links"]],
             )
+
+
+def test_people_cannot_read_the_client_signature_columns(conn: psycopg.Connection, seed: Seed) -> None:
+    with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+        assert scalar(c, "select count(*) from public.brief_submissions") == 1  # the answers themselves: fine
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute("select signature_ciphertext from public.brief_submissions")

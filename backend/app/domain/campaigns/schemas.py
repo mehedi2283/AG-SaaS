@@ -38,7 +38,8 @@ class CampaignIn(_Schedule):
     offer_summary: str | None = Field(default=None, max_length=4000)
     offer_details: str | None = Field(default=None, max_length=12000)
     attachment_url: HttpUrl | None = None
-    banner_url: HttpUrl | None = None  # image shown at the top of the first email
+    banner_url: HttpUrl | None = None  # image shown in the first email
+    banner_position: Literal["top", "middle", "bottom"] = "middle"  # top / after the first paragraph / above signature
     report_emails: list[Email] = Field(default_factory=list, max_length=10)
     timezone: str = "UTC"
     sending_days: list[Day] = Field(default_factory=lambda: list(WEEKDAYS), min_length=1)
@@ -62,6 +63,7 @@ class CampaignUpdate(_Schedule):
     offer_details: str | None = Field(default=None, max_length=12000)
     attachment_url: HttpUrl | None = None
     banner_url: HttpUrl | None = None
+    banner_position: Literal["top", "middle", "bottom"] | None = None
     report_emails: list[Email] | None = Field(default=None, max_length=10)
     timezone: str | None = None
     sending_days: list[Day] | None = Field(default=None, min_length=1)
@@ -95,6 +97,7 @@ class CampaignOut(BaseModel):
     offer_details: str | None
     attachment_url: str | None
     banner_url: str | None
+    banner_position: str
     report_emails: list[str]
     timezone: str
     sending_days: list[str]

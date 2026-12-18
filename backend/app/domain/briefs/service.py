@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from app.core.auth import TenantContext
 from app.core.config import Settings
-from app.core.crypto import Crypto
+from app.core.crypto import Crypto, Sealed, aad
 from app.core.errors import AppError, NotFound, ServiceUnavailable, Unprocessable
 from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
@@ -41,6 +41,8 @@ from app.domain.briefs.schemas import (
     InstantlyAccountOut,
 )
 from app.domain.integrations.secrets import provider_config
+from app.domain.senders import service as senders
+from app.domain.senders.schemas import SenderOut, SenderUpdate
 from app.domain.tenants.service import resolve_ai_settings
 from app.domain.webhooks.endpoints import token_hash
 from app.llm.client import LlmClient, StringFieldReader
@@ -114,6 +116,40 @@ async def list_submissions(conn: asyncpg.Connection, link_id: UUID | None) -> li
         link_id,
     )
     return [BriefSubmissionOut(**dict(r)) for r in rows]
+
+
+def signature_aad(tenant_id: UUID, submission_id: UUID) -> bytes:
+    return aad(tenant_id, f"brief_signature:{submission_id}")
+
+
+async def _save_signature(
+    conn: asyncpg.Connection, crypto: Crypto, tenant_id: UUID, submission_id: UUID, signature: str
+) -> None:
+    """The client's signature, envelope-encrypted with the workspace's data key like sender signatures (rule 2)."""
+    wrapped_dek = await conn.fetchval("select wrapped_dek from public.tenants where id = $1", tenant_id)
+    sealed = crypto.encrypt(wrapped_dek, signature.encode(), signature_aad(tenant_id, submission_id))
+    await conn.execute(
+        "update public.brief_submissions set signature_ciphertext = $2, signature_nonce = $3 where id = $1",
+        submission_id,
+        sealed.ciphertext,
+        sealed.nonce,
+    )
+
+
+async def signature_to_sender(
+    conn: asyncpg.Connection, ctx: TenantContext, crypto: Crypto, submission_id: UUID, sender_id: UUID
+) -> SenderOut:
+    """Copy the client's signature onto a sender (admins). Decrypted in memory only, re-encrypted for the sender."""
+    row = await conn.fetchrow("select * from app.brief_signature($1)", submission_id)
+    if row is None:
+        raise NotFound("This answer has no signature.", code="no_signature")
+    dek = await conn.fetchval("select wrapped_dek from app.current_tenant_dek()")
+    plain = crypto.decrypt(
+        dek,
+        Sealed(row["signature_ciphertext"], row["signature_nonce"]),
+        signature_aad(ctx.tenant_id, submission_id),
+    )
+    return await senders.update_sender(conn, ctx, crypto, sender_id, SenderUpdate(signature=plain.decode()))
 
 
 async def get_file(conn: asyncpg.Connection, file_id: UUID) -> tuple[str, str, bytes]:
@@ -267,11 +303,16 @@ async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, to
         )
         if recent >= _SUBMISSIONS_PER_HOUR:
             raise Unprocessable("Too many submissions from this link. Try again later.", code="brief_rate_limited")
+        payload = body.model_dump(mode="json", exclude={"signature"})
+        payload["has_signature"] = bool(body.signature and body.signature.strip())
         submission_id = await conn.fetchval(
             "insert into public.brief_submissions (link_id, payload) values ($1, $2) returning id",
             link_id,
-            body.model_dump(mode="json"),
+            payload,
         )
+        if payload["has_signature"]:
+            assert body.signature is not None
+            await _save_signature(conn, crypto, tenant_id, submission_id, body.signature.strip())
         if body.file_ids:
             kept = await conn.execute(
                 "update public.brief_files set submission_id = $1"
@@ -340,7 +381,7 @@ async def _example_job(
             "supplier": _describe(supplier),
             "buyer": _describe(buyer),
             "attachments": "; ".join(
-                f"{name} (banner image: the system shows it at the top of the email; do not describe or mention it)"
+                f"{name} (banner image: the system places it in the email; do not describe or mention it)"
                 if purpose == "banner"
                 else f"{name} (read it and use what helps)"
                 for name, _, _, purpose in files
