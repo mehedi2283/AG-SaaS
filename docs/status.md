@@ -221,6 +221,19 @@ the workflow code and must be checked against a real event before the reply pipe
    `example_instructions` / `example_email` / `example_versions`, and `email_step` v5 makes every buyer's messages
    follow them.
 
+9. New campaign starts with the client page (owner request 2026-12-19: "everything the client said must come
+   before creating a campaign"):
+   - admins see the same 7-step survey inside the app (`BriefSurvey` in `components/brief/`, `embedded`) through an
+     in-app link (`POST /v1/brief-links/in-app`; `brief_links.in_app`, hidden from Client links, one live per person);
+   - then Basics / Schedule / Sequence, and `POST /v1/brief-submissions/{id}/campaign` creates the campaign:
+     the supplier's HubSpot details become the offer; the prompt, final email and versions become the example; the
+     banner and its position, the Cc and every Instantly mailbox carry over (`campaigns.cc_email`, `extra_mailboxes`,
+     sent to Instantly as `email_list` / `cc_list`); the first mailbox becomes the sender (found or created), with
+     the client's signature; the people in the HubSpot contact list are imported as buyers through the normal CSV
+     import (dedupe and review included);
+   - client answers in Settings → Client links have "Create campaign from these answers" (`/campaigns/new?answers=`);
+   - members, or "Skip the setup", get the plain builder. Migration 202612190004.
+
 **Open items**
 - None of the above was tried against real OpenAI / HubSpot / Instantly in production. Everything was checked
   with tests and faked browser sessions. The owner was asked to test: an example on the client page and in a

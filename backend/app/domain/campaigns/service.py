@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
 import asyncpg
+import httpx
+import structlog
+from pydantic import HttpUrl
 
 from app.core.auth import ROLE_RANK, TenantContext
 from app.core.config import Settings
@@ -16,7 +21,7 @@ from app.core.errors import Conflict, Forbidden, NotFound, ServiceUnavailable, U
 from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
 from app.domain.billing.service import ensure_access
-from app.domain.briefs.service import _example_events, _ExampleJob, _open_example
+from app.domain.briefs.service import _example_events, _ExampleJob, _open_example, describe, signature_to_sender
 from app.domain.campaigns import repo
 from app.domain.campaigns.schemas import (
     CampaignCounts,
@@ -30,10 +35,15 @@ from app.domain.campaigns.schemas import (
 )
 from app.domain.generation.jobs import lead_context
 from app.domain.integrations.schemas import CalendlyConfig
+from app.domain.integrations.secrets import provider_config
+from app.domain.leads import service as leads
 from app.domain.tenants.service import resolve_ai_settings
 from app.llm.client import LlmClient
 from app.llm.prompts import ensure_prompt
+from app.providers.http import ProviderError
+from app.providers.hubspot import HubSpotClient
 from app.queue import QUEUE_SYNC, JobQueue
+from app.workers.context import JobFailed
 
 # The angles the n8n workflows used (docs/status.md), as the starting sequence for a new campaign.
 DEFAULT_STEPS: dict[Channel, list[tuple[int, str]]] = {
@@ -357,3 +367,121 @@ async def example_stream(
     job = _ExampleJob(campaign_id, ctx.tenant_id, model, prompt, user, body.research, [], ref_table="campaigns")
     first = await _open_example(llm, pool, job, [])
     return _example_events(llm, pool, job, first)
+
+
+log = structlog.get_logger()
+_CSV_COLUMNS = {
+    "email": "email",
+    "firstname": "first_name",
+    "lastname": "last_name",
+    "jobtitle": "title",
+    "company": "company",
+    "city": "city",
+    "country": "country",
+    "website": "website",
+    "phone": "phone",
+}
+
+
+async def create_from_brief(
+    conn: asyncpg.Connection,
+    ctx: TenantContext,
+    pool: asyncpg.Pool,
+    crypto: Crypto,
+    http: httpx.AsyncClient,
+    settings: Settings,
+    queue: JobQueue,
+    submission_id: UUID,
+    body: CampaignIn,
+) -> CampaignOut:
+    """A campaign from the client page's answers (filled by a client, or inside the app): the supplier's HubSpot
+    details become the offer, the final email / instructions / versions the example, the mailboxes + signature the
+    sender, the banner and Cc carry over, and the people in the chosen HubSpot contact list are imported as buyers.
+    HubSpot is read first, so nothing is created if it fails."""
+    row = await conn.fetchrow("select payload from public.brief_submissions where id = $1", submission_id)
+    if row is None:
+        raise NotFound("Those answers don't exist.", code="submission_not_found")
+    p: dict[str, Any] = row["payload"]
+    if p.get("sender") != "instantly" or not p.get("sender_emails"):
+        raise Unprocessable("Only answers that send from Instantly mailboxes can become a campaign.", code="no_mailbox")
+    mailboxes = [str(m).lower() for m in p["sender_emails"]]
+    async with as_worker(pool, ctx.tenant_id) as wconn:
+        try:
+            config = await provider_config(wconn, crypto, ctx.tenant_id, "hubspot")
+        except JobFailed as exc:
+            raise Unprocessable("Connect HubSpot in Settings first.", code="hubspot_not_connected") from exc
+    hubspot = HubSpotClient(http, config["api_key"])
+    try:
+        supplier = await hubspot.company(str(p["supplier"]["id"]))
+        people = await hubspot.list_contacts(str(p["lead_list"]["id"]))
+    except ProviderError as exc:
+        log.error("campaign.from_brief_hubspot_failed", status=exc.status, error_code="hubspot_failed")
+        raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
+
+    sender_id = await conn.fetchval(
+        "select id from public.sender_identities where lower(instantly_eaccount) = $1 limit 1", mailboxes[0]
+    )
+    if sender_id is None:
+        sender_id = await conn.fetchval(
+            "insert into public.sender_identities (display_name, company, instantly_eaccount) values ($1, $2, $3)"
+            " returning id",
+            mailboxes[0].split("@")[0].replace(".", " ").title(),
+            (supplier.get("name") or p["supplier"].get("name") or None),
+            mailboxes[0],
+        )
+    banner = await conn.fetchval(
+        "select public_token from public.brief_files where submission_id = $1 and purpose = 'banner'"
+        " and public_token is not null order by created_at limit 1",
+        submission_id,
+    )
+    # model_copy: the answers were checked when they were saved; a local app_url isn't https.
+    values = body.model_copy(
+        update={
+            "channel": "email",
+            "offer_summary": body.offer_summary or describe(supplier),
+            "sender_identity_id": sender_id,
+            # Emails need an https image address; a local http setup just goes without the banner.
+            "banner_url": HttpUrl(f"{settings.app_url.rstrip('/')}/api/public/files/{banner}")
+            if banner and settings.app_url.startswith("https://")
+            else body.banner_url,
+            "banner_position": p.get("banner_position") or body.banner_position,
+            "cc_email": p.get("cc") or None,
+            "extra_mailboxes": mailboxes[1:],
+        }
+    )
+    campaign = await create_campaign(conn, ctx, crypto, values)
+    await repo.update_campaign(
+        conn,
+        campaign.id,
+        {
+            "example_instructions": (p.get("prompt") or "")[:4000] or None,
+            "example_email": (p.get("example") or "")[:10000] or None,
+            "example_versions": [str(v)[:10000] for v in (p.get("versions") or [])][-30:],
+        },
+    )
+    if p.get("has_signature"):
+        await signature_to_sender(conn, ctx, crypto, submission_id, sender_id)
+    people = [x for x in people if x.get("email")]
+    if people:
+        out = io.StringIO()
+        writer = csv.DictWriter(out, fieldnames=list(_CSV_COLUMNS.values()))
+        writer.writeheader()
+        writer.writerows({_CSV_COLUMNS[k]: v for k, v in person.items()} for person in people)
+        data = out.getvalue().encode()
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield data
+
+        name = f"HubSpot {p['lead_list'].get('name') or 'list'}.csv"
+        await leads.upload_import(
+            conn, ctx, settings, queue, campaign_id=campaign.id, filename=name[:200], body=chunks()
+        )
+    await record(
+        conn,
+        ctx,
+        "campaign.created_from_answers",
+        target_table="campaigns",
+        target_id=campaign.id,
+        diff={"submission_id": str(submission_id), "buyers_from_hubspot": len(people)},
+    )
+    return await get_campaign(conn, campaign.id)

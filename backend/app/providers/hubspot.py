@@ -54,6 +54,25 @@ class HubSpotClient:
         rows = (data or {}).get("results") or []
         return {str(r.get("recordId") if isinstance(r, dict) else r) for r in rows}
 
+    async def list_contacts(self, list_id: str) -> list[dict[str, str]]:
+        """The people in a contact list with their CRM details (for importing them as a campaign's buyers)."""
+        ids = sorted(await self.list_member_ids(list_id))
+        props = ["email", "firstname", "lastname", "jobtitle", "company", "city", "country", "website", "phone"]
+        people: list[dict[str, str]] = []
+        for start in range(0, len(ids), 100):  # HubSpot's batch limit
+            data = await request(
+                self._http,
+                "hubspot",
+                "POST",
+                f"{BASE}/crm/v3/objects/contacts/batch/read",
+                headers=self._headers,
+                json={"properties": props, "inputs": [{"id": i} for i in ids[start : start + 100]]},
+            )
+            for row in (data or {}).get("results") or []:
+                p = (row.get("properties") or {}) if isinstance(row, dict) else {}
+                people.append({k: str(p.get(k) or "") for k in props})
+        return people
+
     async def associated_companies(self, company_ids: list[str]) -> dict[str, set[str]]:
         """Company -> the companies it is associated with (how this account links a buyer to its supplier)."""
         if not company_ids:

@@ -70,15 +70,22 @@ export function CampaignForm({
   initial,
   submitLabel,
   onSubmit,
+  fromAnswers = false,
 }: {
   initial?: Campaign;
   submitLabel: string;
   onSubmit: (values: CampaignValues, extras: NewCampaignExtras) => Promise<void>;
+  /** The campaign comes from the client-page answers, which already chose the sender, offer, example and buyers. */
+  fromAnswers?: boolean;
 }) {
   const { can } = useWorkspace();
   const editing = !!initial;
   const launched = !!initial && initial.launch_status !== "not_launched";
-  const tabs: Tab[] = editing ? ["basics", "schedule", "sender"] : ["basics", "schedule", "sender", "sequence", "leads"];
+  const tabs: Tab[] = editing
+    ? ["basics", "schedule", "sender"]
+    : fromAnswers
+      ? ["basics", "schedule", "sequence"]
+      : ["basics", "schedule", "sender", "sequence", "leads"];
   const [tab, setTab] = useState<Tab>("basics");
   const [senders, setSenders] = useState<Sender[]>([]);
   const [addingSender, setAddingSender] = useState(false);
@@ -260,7 +267,7 @@ export function CampaignForm({
               <input id="c-name" className="input" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
               <span className="hint">For you and your team, for example &quot;US spice importers, spring&quot;.</span>
             </div>
-            {!editing && (
+            {!editing && !fromAnswers && (
               <fieldset className="field">
                 <legend>Channel</legend>
                 <div className="choice-row">

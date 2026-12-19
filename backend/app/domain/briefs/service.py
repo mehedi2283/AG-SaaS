@@ -69,16 +69,26 @@ _accounts_cache: dict[UUID, tuple[float, dict[str, int]]] = {}
 
 
 async def list_links(conn: asyncpg.Connection) -> list[BriefLinkOut]:
-    rows = await conn.fetch(f"select {_LINK_COLUMNS} from public.brief_links l order by l.created_at desc")
+    rows = await conn.fetch(
+        f"select {_LINK_COLUMNS} from public.brief_links l where not l.in_app order by l.created_at desc"
+    )
     return [BriefLinkOut(**dict(r)) for r in rows]
 
 
-async def create_link(conn: asyncpg.Connection, ctx: TenantContext, name: str) -> BriefLinkCreated:
+async def create_link(
+    conn: asyncpg.Connection, ctx: TenantContext, name: str, *, in_app: bool = False
+) -> BriefLinkCreated:
     token = f"br_{secrets.token_urlsafe(32)}"
+    if in_app:  # one live in-app link per person: the token can't be read back, so a new visit gets a new one
+        await conn.execute(
+            "update public.brief_links set revoked_at = now() where in_app and created_by = $1 and revoked_at is null",
+            ctx.principal.user_id,
+        )
     row = await conn.fetchrow(
         """
         with l as (
-          insert into public.brief_links (name, token_hash, token_prefix, created_by) values ($1, $2, $3, $4)
+          insert into public.brief_links (name, token_hash, token_prefix, created_by, in_app)
+          values ($1, $2, $3, $4, $5)
           returning id, name, token_prefix, revoked_at, created_at
         )
         select l.*, 0::bigint as submissions from l
@@ -87,6 +97,7 @@ async def create_link(conn: asyncpg.Connection, ctx: TenantContext, name: str) -
         token_hash(token),
         token[:10],
         ctx.principal.user_id,
+        in_app,
     )
     assert row is not None
     await record(conn, ctx, "brief_link.created", target_table="brief_links", target_id=row["id"], diff={"name": name})
@@ -298,7 +309,7 @@ async def _by_list(
     return [c for c in companies if c["id"] in ids] if ids else companies
 
 
-async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, token: str, body: BriefIn) -> None:
+async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, token: str, body: BriefIn) -> UUID:
     link_id, tenant_id, _ = await _resolve(pool, token)
     if body.sender == "instantly":  # re-check: the page's check can be skipped by posting directly
         accounts = await _instantly_accounts(pool, crypto, http, tenant_id)
@@ -313,7 +324,7 @@ async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, to
             raise Unprocessable("Too many submissions from this link. Try again later.", code="brief_rate_limited")
         payload = body.model_dump(mode="json", exclude={"signature"})
         payload["has_signature"] = bool(body.signature and body.signature.strip())
-        submission_id = await conn.fetchval(
+        submission_id: UUID = await conn.fetchval(
             "insert into public.brief_submissions (link_id, payload) values ($1, $2) returning id",
             link_id,
             payload,
@@ -332,12 +343,13 @@ async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, to
             if kept != f"UPDATE {len(set(body.file_ids))}":
                 raise Unprocessable("A file is missing. Upload it again.", code="brief_file_missing")
     log.info("brief.submitted", link_id=str(link_id), files=len(body.file_ids))
+    return submission_id
 
 
 _EXAMPLES_PER_HOUR = 30  # per link; each one is a paid model call
 
 
-def _describe(company: dict[str, str]) -> str:
+def describe(company: dict[str, str]) -> str:
     return "\n".join(f"{k.replace('_', ' ')}: {v}" for k, v in company.items()) or "no details in HubSpot"
 
 
@@ -387,8 +399,8 @@ async def _example_job(
     user = prompt.render(
         {
             "instructions": body.prompt.strip(),
-            "supplier": _describe(supplier),
-            "buyer": _describe(buyer),
+            "supplier": describe(supplier),
+            "buyer": describe(buyer),
             "attachments": "; ".join(
                 f"{name} (banner image: the system places it in the email; do not describe or mention it)"
                 if purpose == "banner"
