@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
@@ -177,3 +177,43 @@ async def test_only_superusers_touch_the_openai_key(api: Harness, seed: Seed) ->
     for method in ("GET", "PUT", "DELETE"):
         r = await api.client.request(method, "/v1/admin/openai-key", headers=owner, json={"api_key": GOOD_KEY})
         assert r.status_code == 403 and r.json()["error_code"] == "not_platform_admin", method
+
+
+async def test_superuser_logs_in_as_a_workspace_and_out_again(
+    api: Harness, seed: Seed, superuser_id: UUID, superuser: psycopg.Connection
+) -> None:
+    owner = auth(seed.a.users["owner"], seed.a.id, "owner")
+    r = await api.client.post(f"/v1/admin/tenants/{seed.b.id}/log-in-as", headers=owner)
+    assert r.status_code == 403 and api.auth_admin.log_ins == []
+
+    headers = auth(superuser_id)
+    r = await api.client.post(f"/v1/admin/tenants/{seed.b.id}/log-in-as", headers=headers)
+    assert r.status_code == 204, r.text
+    assert api.auth_admin.log_ins == [(superuser_id, seed.b.id)]
+    audit = superuser.execute(
+        "select action from public.platform_audit where actor_user_id = %s and target_tenant_id = %s",
+        [superuser_id, seed.b.id],
+    ).fetchall()
+    assert ("workspace.logged_in_as",) in audit
+
+    # The refreshed token (from the hook) acts inside the workspace with owner rights.
+    inside = auth(superuser_id, seed.b.id, "owner", extra={"impersonating": True})
+    me = (await api.client.get("/v1/me", headers=inside)).json()
+    assert me["logged_in_as"] and me["active_tenant_id"] == str(seed.b.id)
+    r = await api.client.post("/v1/brief-links", json={"name": "Help"}, headers=inside)
+    assert r.status_code == 201, r.text
+
+    r = await api.client.post("/v1/admin/log-in-as/exit", headers=inside)
+    assert r.status_code == 204 and api.auth_admin.log_ins[-1] == (superuser_id, None)
+
+    r = await api.client.post(f"/v1/admin/tenants/{uuid4()}/log-in-as", headers=headers)
+    assert r.status_code == 404
+
+
+async def test_log_in_as_ends_when_the_superuser_is_removed(
+    api: Harness, seed: Seed, superuser_id: UUID, superuser: psycopg.Connection
+) -> None:
+    inside = auth(superuser_id, seed.b.id, "owner", extra={"impersonating": True})
+    superuser.execute("delete from public.platform_admins where user_id = %s", [superuser_id])
+    r = await api.client.post("/v1/brief-links", json={"name": "Help"}, headers=inside)
+    assert r.status_code in (403, 404), r.text

@@ -84,6 +84,10 @@ async def set_member_role(conn: asyncpg.Connection, tenant_id: UUID, user_id: UU
     await _call(conn, "select app.admin_set_member_role($1, $2, $3)", tenant_id, user_id, role)
 
 
+async def log_in_as(conn: asyncpg.Connection, tenant_id: UUID) -> None:
+    await _call(conn, "select app.admin_log_in_as($1)", tenant_id)
+
+
 async def remove_member(conn: asyncpg.Connection, tenant_id: UUID, user_id: UUID) -> None:
     await _call(conn, "select app.admin_remove_member($1, $2)", tenant_id, user_id)
 

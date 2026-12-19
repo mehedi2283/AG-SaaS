@@ -1,4 +1,4 @@
-"""Superuser (platform admin) routes. The account overview only: no tenant content.
+"""Superuser (platform admin) routes: the account overview, and log-in-as to act inside a workspace.
 
 Exception to "never accept tenant_id in a path" (CLAUDE.md rule 1): these routes act on a TARGET workspace
 named in the path, never on the caller's own tenant context. Authorisation is the platform_admins check
@@ -118,6 +118,31 @@ async def set_login(
 ) -> AdminUser:
     """Disable (ban) or re-enable someone's login across every workspace."""
     return await service.set_login_enabled(conn, principal, auth_admin, user_id, body.enabled)
+
+
+@router.post("/tenants/{tenant_id}/log-in-as", status_code=status.HTTP_204_NO_CONTENT)
+async def log_in_as(
+    tenant_id: UUID,
+    conn: asyncpg.Connection = Depends(admin_db),
+    principal: Principal = Depends(current_principal),
+    auth_admin: AuthAdmin = Depends(get_auth_admin),
+) -> Response:
+    """Act inside a workspace with owner rights. Recorded in the platform audit; the app refreshes the session."""
+    await repo.log_in_as(conn, tenant_id)
+    await auth_admin.set_log_in_as(principal.user_id, tenant_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/log-in-as/exit", status_code=status.HTTP_204_NO_CONTENT)
+async def exit_log_in_as(
+    conn: asyncpg.Connection = Depends(admin_db),
+    principal: Principal = Depends(current_principal),
+    auth_admin: AuthAdmin = Depends(get_auth_admin),
+) -> Response:
+    await auth_admin.set_log_in_as(principal.user_id, None)
+    if principal.logged_in_as:
+        await repo.log(conn, "workspace.logged_out_as", principal.tenant_id, None, {})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # shortcut: the platform OpenAI key is set here by any superuser (stored encrypted, shown masked); move it to a

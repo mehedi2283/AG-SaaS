@@ -627,3 +627,10 @@ a.src { color: var(--violet); }
   .gz-review { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .gz-port { transition: none; } }
+
+/* Superuser logged in as a workspace: always visible, so nobody forgets whose account they're in. */
+.viewing-as {
+  position: sticky; top: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 16px; margin: -1px 0 16px; border-radius: var(--radius);
+  background: #fff4e0; border: 1px solid #f0c77a; color: #5c3d06; font-size: var(--t-14);
+}

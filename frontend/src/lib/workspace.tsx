@@ -16,6 +16,9 @@ type WorkspaceState = {
   refreshBilling: () => Promise<Billing | null>;
   can: (role: Role) => boolean;
   switchTo: (tenantId: string) => Promise<void>;
+  /** Superusers: act inside another workspace, and come back. Both reload the app on the new session. */
+  logInAs: (tenantId: string) => Promise<void>;
+  exitLogInAs: () => Promise<void>;
   create: (name: string, slug: string) => Promise<void>;
   signOut: () => Promise<void>;
   /** "error" stays longer, can be dismissed and is announced at once. */
@@ -155,9 +158,30 @@ export function WorkspaceProvider({
     await supabase.auth.signOut();
   }, []);
 
+  const logInAs = useCallback(async (tenantId: string) => {
+    await api(`/v1/admin/tenants/${tenantId}/log-in-as`, { method: "POST" });
+    const { error } = await supabase.auth.refreshSession();
+    if (error) throw error;
+    router.push("/replies");
+    await load();
+  }, [load, router]);
+
+  const exitLogInAs = useCallback(async () => {
+    await api("/v1/admin/log-in-as/exit", { method: "POST" });
+    const { error } = await supabase.auth.refreshSession();
+    if (error) throw error;
+    router.push("/admin");
+    await load();
+  }, [load, router]);
+
   const value = useMemo<WorkspaceState | null>(() => {
     if (phase.kind !== "ready") return null;
-    const active = phase.me.workspaces.find((w) => w.tenant_id === phase.me.active_tenant_id) ?? null;
+    const { me } = phase;
+    const active =
+      me.workspaces.find((w) => w.tenant_id === me.active_tenant_id) ??
+      (me.logged_in_as && me.active_tenant_id && me.active_role
+        ? { tenant_id: me.active_tenant_id, name: me.logged_in_as, slug: "", role: me.active_role, membership_status: "active" as const }
+        : null);
     const role = phase.me.active_role;
     return {
       me: phase.me,
@@ -166,11 +190,13 @@ export function WorkspaceProvider({
       refreshBilling,
       can: (min: Role) => (role ? ROLE_RANK[role] >= ROLE_RANK[min] : false),
       switchTo,
+      logInAs,
+      exitLogInAs,
       create,
       signOut,
       toast,
     };
-  }, [phase, refreshBilling, switchTo, create, signOut, toast]);
+  }, [phase, refreshBilling, switchTo, logInAs, exitLogInAs, create, signOut, toast]);
 
   if (phase.kind === "loading") return <SkeletonShell />;
   if (phase.kind === "error") {

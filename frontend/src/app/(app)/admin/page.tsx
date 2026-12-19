@@ -342,6 +342,19 @@ function WorkspaceDetail({ tenant: t, onChanged }: { tenant: AdminTenant; onChan
           )}
         </div>
 
+        {!suspended && (
+          <>
+            <h3 className="row-name" style={{ marginTop: 24 }}>
+              Log in as this workspace
+            </h3>
+            <p className="row-desc">
+              Open the app as {t.name} with owner rights, to see its activity and help. It&apos;s recorded in the
+              activity log, and a banner lets you exit at any time.
+            </p>
+            <LogInAs tenantId={t.id} />
+          </>
+        )}
+
         <h3 className="row-name" style={{ marginTop: 24 }}>
           {suspended ? "Suspended" : "Suspend"}
         </h3>
@@ -630,5 +643,27 @@ function OpenAiKey({ onChanged }: { onChanged: () => Promise<void> }) {
         </p>
       )}
     </section>
+  );
+}
+
+function LogInAs({ tenantId }: { tenantId: string }) {
+  const { logInAs, toast } = useWorkspace();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn"
+      style={{ marginTop: 10 }}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        logInAs(tenantId).catch((e: unknown) => {
+          toast(errorMessage(e), "error");
+          setBusy(false);
+        });
+      }}
+    >
+      {busy ? "Opening…" : "Log in as workspace"}
+    </button>
   );
 }

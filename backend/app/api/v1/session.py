@@ -23,6 +23,9 @@ async def me(principal: Principal = Depends(current_principal), conn: asyncpg.Co
         active_role=principal.tenant_role,
         workspaces=await repo.my_workspaces(conn),
         is_platform_admin=await repo.is_platform_admin(conn),
+        logged_in_as=await conn.fetchval("select name from public.tenants where id = app.tenant_id()")
+        if principal.logged_in_as
+        else None,
     )
 
 

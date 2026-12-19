@@ -36,6 +36,11 @@ class Principal:
     tenant_role: Role | None
     claims: dict[str, Any] = field(repr=False)
 
+    @property
+    def logged_in_as(self) -> bool:
+        """A superuser acting inside a workspace they aren't a member of (the token hook sets the claim)."""
+        return self.claims.get("impersonating") is True
+
 
 @dataclass(frozen=True)
 class TenantContext:

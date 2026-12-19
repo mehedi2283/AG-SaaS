@@ -112,6 +112,7 @@ export type Me = {
   active_role: Role | null;
   workspaces: Membership[];
   is_platform_admin: boolean;
+  logged_in_as?: string | null; // the workspace's name while a superuser is logged in as it
 };
 
 export type Provider = "instantly" | "heyreach" | "apollo" | "calendly" | "hubspot";
