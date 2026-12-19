@@ -10,6 +10,8 @@ services:
     secrets: [gazi_jwt_secret]
   frontend:
     ports: ["127.0.0.1:3100:3000"]
+  frontend-v2:
+    ports: ["127.0.0.1:3101:3000"]
   nginx:
     profiles: ["disabled"]
   certbot:
