@@ -250,6 +250,9 @@ export type Campaign = {
   owner_name: string | null;
   client_email: string | null;
   calendly_last4: string | null; // masked: this campaign's own Calendly token
+  example_instructions: string | null;
+  example_email: string | null; // the final email from the Example tab: guides every message
+  example_versions: string[];
   counts: {
     leads: number;
     new: number;

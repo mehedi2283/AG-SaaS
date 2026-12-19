@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import { CampaignExample } from "@/components/campaigns/CampaignExample";
 import { CampaignForm } from "@/components/campaigns/CampaignForm";
 import { CampaignLaunch } from "@/components/campaigns/CampaignLaunch";
 import { CHANNEL_LABEL, campaignState } from "@/components/campaigns/labels";
@@ -16,7 +17,7 @@ import { api, errorMessage, type Campaign } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 import { SkeletonPage } from "@/components/Skeleton";
 
-type Tab = "sequence" | "leads" | "messages" | "reports" | "settings";
+type Tab = "example" | "sequence" | "leads" | "messages" | "reports" | "settings";
 
 function sentence(c: Campaign): string {
   const n = c.counts;
@@ -89,6 +90,7 @@ export default function CampaignPage() {
         {(
           [
             ["leads", "Buyers"],
+            ["example", "Example email"],
             ["messages", "Messages"],
             ["sequence", "Sequence"],
             ["reports", "Reports"],
@@ -114,6 +116,7 @@ export default function CampaignPage() {
         </>
       )}
       {tab === "messages" && <Messages campaign={campaign} refreshKey={refresh} />}
+      {tab === "example" && <CampaignExample campaign={campaign} onSaved={setCampaign} />}
       {tab === "sequence" && <StepsEditor campaign={campaign} />}
       {tab === "reports" && <Reports campaignId={campaign.id} recipients={campaign.report_emails} />}
       {tab === "settings" && (

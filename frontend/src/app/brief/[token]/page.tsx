@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { useParams } from "next/navigation";
 
 import { FindBuyers, type BuyersClient } from "@/components/buyers/FindBuyers";
+import { EmailPreview } from "@/components/EmailPreview";
 import { GaziLogo } from "@/components/GaziLogo";
 import { readEvents } from "@/lib/api";
 
@@ -1140,36 +1141,3 @@ function BuyerSelect(props: {
   );
 }
 
-// The final email as the buyer will see it: the banner where it was placed, then the signature.
-function EmailPreview(props: {
-  text: string;
-  banners: { src: string; alt: string }[];
-  position: "top" | "middle" | "bottom";
-  signature: string;
-}) {
-  const [subjectLine, ...rest] = props.text.split("\n");
-  const hasSubject = subjectLine.toLowerCase().startsWith("subject:");
-  const paragraphs = (hasSubject ? rest : [subjectLine, ...rest]).join("\n").trim().split(/\n\s*\n/);
-  const images = props.banners.map((b) => (
-    // eslint-disable-next-line @next/next/no-img-element -- a plain image, as it will appear in the email
-    <img key={b.src} src={b.src} alt={b.alt} />
-  ));
-  return (
-    <div className="email-preview">
-      {hasSubject && <strong>{subjectLine.replace(/^subject:\s*/i, "")}</strong>}
-      {props.position === "top" && images}
-      {paragraphs.map((p, i) => (
-        <div key={i} style={{ whiteSpace: "pre-wrap" }}>
-          {p}
-          {i === 0 && props.position === "middle" && images.length > 0 && <div style={{ marginTop: 14 }}>{images}</div>}
-        </div>
-      ))}
-      {props.position === "bottom" && images}
-      {props.signature.trim() && (
-        <div className="muted" style={{ whiteSpace: "pre-wrap" }}>
-          {props.signature.trim()}
-        </div>
-      )}
-    </div>
-  );
-}

@@ -345,13 +345,14 @@ def _describe(company: dict[str, str]) -> str:
 class _ExampleJob:
     """One example request, ready for the model: shared by the plain and the streamed endpoint."""
 
-    link_id: UUID
+    ref_id: UUID  # usage_logs points here: the client link, or the campaign
     tenant_id: UUID
     model: str
     prompt: Prompt
     user: str
     research: bool
     files: list[tuple[str, str, bytes]]
+    ref_table: str = "brief_links"
 
 
 async def _example_job(
@@ -452,8 +453,8 @@ async def example(
                 user=job.user + _feedback(problems),
                 output=BriefExample,
                 temperature=job.prompt.temperature,
-                ref_table="brief_links",
-                ref_id=job.link_id,
+                ref_table=job.ref_table,
+                ref_id=job.ref_id,
                 job_id=None,
                 web_search=job.research,
                 files=job.files,
@@ -489,8 +490,8 @@ async def _open_example(
         user=job.user + _feedback(problems),
         output=BriefExample,
         temperature=job.prompt.temperature,
-        ref_table="brief_links",
-        ref_id=job.link_id,
+        ref_table=job.ref_table,
+        ref_id=job.ref_id,
         web_search=job.research,
         files=job.files,
     )

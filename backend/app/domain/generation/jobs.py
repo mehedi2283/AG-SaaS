@@ -125,7 +125,8 @@ async def generate_lead_sequence(ctx: dict[str, Any], tenant_id: UUID, lead_id: 
             return {"skipped": lead["status"] if lead else "missing"}
         campaign = await conn.fetchrow(
             """
-            select c.id, c.channel, c.offer_summary, c.offer_details, s.display_name, s.title, s.company
+            select c.id, c.channel, c.offer_summary, c.offer_details, c.example_instructions, c.example_email,
+                   s.display_name, s.title, s.company
               from public.campaigns c left join public.sender_identities s on s.id = c.sender_identity_id
              where c.id = $1
             """,
@@ -149,6 +150,8 @@ async def generate_lead_sequence(ctx: dict[str, Any], tenant_id: UUID, lead_id: 
     base = {
         "offer_summary": campaign["offer_summary"],
         "offer_details": campaign["offer_details"],
+        "instructions": campaign["example_instructions"],
+        "style_example": campaign["example_email"],
         "sender_name": campaign["display_name"],
         "sender_title": campaign["title"],
         "sender_company": campaign["company"],
