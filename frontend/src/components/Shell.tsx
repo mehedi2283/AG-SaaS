@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { BillingBanner, ChoosePlan } from "@/components/billing/Billing";
+import { GaziLogo } from "@/components/GaziLogo";
 import { errorMessage } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -32,9 +33,8 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="shell">
       <nav className="rail" aria-label="Main">
-        {/* shortcut: text wordmark until the Gazi AI logo file arrives; swap in the image then. */}
-        <Link href="/replies" className="wordmark" aria-label="Gazi AI">
-          Gazi<sup aria-hidden="true">AI</sup>
+        <Link href="/replies" className="wordmark">
+          <GaziLogo />
         </Link>
         <WorkspaceSwitcher />
         <div className="rail-nav">

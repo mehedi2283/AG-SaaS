@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { useParams } from "next/navigation";
 
 import { FindBuyers, type BuyersClient } from "@/components/buyers/FindBuyers";
+import { GaziLogo } from "@/components/GaziLogo";
 import { readEvents } from "@/lib/api";
 
 type Sender = "instantly" | "personal";
@@ -1003,15 +1004,6 @@ function Question(props: { title: string; hint: string; children: ReactNode }) {
       <p className="gz-lede">{props.hint}</p>
       {props.children}
     </section>
-  );
-}
-
-// shortcut: text wordmark until the real Gazi AI logo file is added; swap the contents for the logo image then.
-function GaziLogo() {
-  return (
-    <span className="gz-logo" aria-label="Gazi AI">
-      Gazi<span aria-hidden="true">AI</span>
-    </span>
   );
 }
 
