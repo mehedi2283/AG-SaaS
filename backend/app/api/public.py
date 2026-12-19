@@ -57,9 +57,9 @@ async def submit_brief(
     pool: asyncpg.Pool = Depends(get_pool),
     crypto: Crypto = Depends(get_crypto),
     http: httpx.AsyncClient = Depends(get_http),
-) -> dict[str, bool]:
-    await service.submit(pool, crypto, http, token, body)
-    return {"ok": True}
+) -> dict[str, object]:
+    submission_id = await service.submit(pool, crypto, http, token, body)
+    return {"ok": True, "id": str(submission_id)}
 
 
 @router.post("/brief/{token}/instantly-account")

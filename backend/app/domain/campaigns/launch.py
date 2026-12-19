@@ -176,6 +176,8 @@ async def _launch_email(
             stop_on_reply=campaign["stop_on_reply"],
             open_tracking=campaign["open_tracking"],
             link_tracking=campaign["link_tracking"],
+            extra_mailboxes=tuple(campaign["extra_mailboxes"]),
+            cc=campaign["cc_email"],
         )
         async with limits.slot(tenant_id, "instantly"):
             instantly_id = await client.create_campaign(spec)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -63,8 +64,19 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, json={"results": [{"from": {"id": "1"}, "to": [{"toObjectId": 2}, {"toObjectId": 9}]}]}
         )
+    if request.url.path == "/crm/v3/objects/contacts/batch/read":
+        people = {
+            "501": {"email": "ravi@foodco.example", "firstname": "Ravi", "lastname": "Patel", "jobtitle": "Buyer"},
+            "502": {"email": "", "firstname": "No email"},  # skipped: a buyer needs an address
+        }
+        ids = [i["id"] for i in json.loads(request.content)["inputs"]]
+        return httpx.Response(200, json={"results": [{"id": i, "properties": people[i]} for i in ids]})
     if request.url.path.startswith("/crm/v3/lists/") and request.url.path.endswith("/memberships"):
-        members = {"20": [{"recordId": "2"}], "21": [{"recordId": "1"}]}
+        members = {
+            "20": [{"recordId": "2"}],
+            "21": [{"recordId": "1"}],
+            "10": [{"recordId": "501"}, {"recordId": "502"}],
+        }
         return httpx.Response(200, json={"results": members.get(request.url.path.split("/")[4], [])})
     if request.url.path.startswith("/crm/v3/objects/companies/"):
         cid = request.url.path.rsplit("/", 1)[1]
@@ -499,3 +511,60 @@ async def test_an_admin_copies_the_client_signature_onto_a_sender(
         bytes(row[3]), Sealed(bytes(row[1]), bytes(row[2])), signature_aad(row[0], UUID(sender["id"]))
     )
     assert plain.decode() == signature
+
+
+async def test_answers_filled_in_the_app_become_a_campaign(
+    bapi: Harness, seed: Seed, settings: Settings, superuser: psycopg.Connection
+) -> None:
+    from app.core.config import app_settings
+
+    https = settings.model_copy(update={"app_url": "https://app.example.com"})  # banners need an https address
+    bapi.app.dependency_overrides[app_settings] = lambda: https  # type: ignore[attr-defined]
+    headers = await _workspace(bapi, seed, hubspot=True, instantly=True)
+    link = (await bapi.client.post("/v1/brief-links/in-app", headers=headers)).json()
+    token = link["url_path"].removeprefix("/brief/")
+    listed = (await bapi.client.get("/v1/brief-links", headers=headers)).json()
+    assert all(x["id"] != link["id"] for x in listed)  # in-app links stay out of Settings → Client links
+
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    up = await bapi.client.post(
+        f"/public/brief/{token}/files", params={"name": "b.png", "purpose": "banner"}, content=png
+    )
+    assert up.status_code == 201, up.text
+    body = _brief(
+        sender_emails=["abbas@send.example", "zara@send.example"],
+        signature="Abbas Husain",
+        banner_position="bottom",
+        versions=["v1", "v2"],
+        file_ids=[up.json()["id"]],
+    )
+    r = await bapi.client.post(f"/public/brief/{token}", json=body)
+    assert r.status_code == 201 and r.json()["id"], r.text
+    sid = r.json()["id"]
+
+    member = auth(seed.a.users["member"], seed.a.id, "member")
+    path = f"/v1/brief-submissions/{sid}/campaign"
+    assert (await bapi.client.post(path, json={"name": "x", "channel": "email"}, headers=member)).status_code == 403
+    r = await bapi.client.post(path, json={"name": "Jindal US", "channel": "email"}, headers=headers)
+    assert r.status_code == 201, r.text
+    c = r.json()
+    assert c["example_instructions"] == "Introduce the spice range." and c["example_versions"] == ["v1", "v2"]
+    assert c["example_email"].startswith("Subject: Spice range") and "Jindal Home" in c["offer_summary"]
+    assert c["banner_position"] == "bottom" and c["banner_url"] == "https://app.example.com" + up.json()["url"]
+    assert c["cc_email"] == "sales@husainaglobal.com" and c["extra_mailboxes"] == ["zara@send.example"]
+    sender = superuser.execute(
+        "select instantly_eaccount, signature_ciphertext is not null from public.sender_identities where id = %s",
+        [c["sender_identity_id"]],
+    ).fetchone()
+    assert sender == ("abbas@send.example", True)
+    imported = superuser.execute(
+        "select original_filename, file_path from public.lead_imports where campaign_id = %s", [c["id"]]
+    ).fetchone()
+    assert imported is not None and imported[0] == "HubSpot Spice importers.csv"
+    rows = Path(imported[1]).read_text().splitlines()  # noqa: ASYNC240 - a test reading a tiny file
+    assert rows[0].startswith("email,first_name") and rows[1].startswith("ravi@foodco.example,Ravi") and len(rows) == 2
+    assert any(j["function"] == "import_leads" for j in bapi.queue.jobs)
+
+    # A new in-app link turns the old one off (its token can't be shown again).
+    await bapi.client.post("/v1/brief-links/in-app", headers=headers)
+    assert (await bapi.client.get(f"/public/brief/{token}")).status_code == 404

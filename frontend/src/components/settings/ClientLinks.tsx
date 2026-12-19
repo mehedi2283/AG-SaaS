@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { api, errorMessage, type Sender } from "@/lib/api";
@@ -183,6 +184,12 @@ function Answer({ submission }: { submission: Submission }) {
     model?: string | null;
   };
   return (
+    <>
+      {p.sender === "instantly" && (
+        <Link className="btn btn-primary" href={`/campaigns/new?answers=${submission.id}`} style={{ marginBottom: 12 }}>
+          Create campaign from these answers
+        </Link>
+      )}
     <dl className="facts" style={{ marginBottom: 16 }}>
       <dt>Sent</dt>
       <dd>{new Date(submission.created_at).toLocaleString()}</dd>
@@ -280,6 +287,7 @@ function Answer({ submission }: { submission: Submission }) {
         </>
       )}
     </dl>
+    </>
   );
 }
 

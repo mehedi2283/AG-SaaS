@@ -31,6 +31,8 @@ class CampaignSpec:
     stop_on_reply: bool = True
     open_tracking: bool = False
     link_tracking: bool = False
+    extra_mailboxes: tuple[str, ...] = ()
+    cc: str | None = None
 
 
 def campaign_body(spec: CampaignSpec) -> dict[str, Any]:
@@ -59,7 +61,8 @@ def campaign_body(spec: CampaignSpec) -> dict[str, Any]:
             ]
         },
         "sequences": [{"steps": steps}],
-        "email_list": [spec.sender_email],
+        "email_list": [spec.sender_email, *(m for m in spec.extra_mailboxes if m != spec.sender_email)],
+        **({"cc_list": [spec.cc]} if spec.cc else {}),
         "daily_limit": spec.daily_limit,
         "stop_on_reply": spec.stop_on_reply,
         "link_tracking": spec.link_tracking,

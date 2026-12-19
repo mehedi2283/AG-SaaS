@@ -56,6 +56,8 @@ class CampaignIn(_Schedule):
     owner_name: str | None = Field(default=None, max_length=200)
     client_email: Email | None = None
     calendly: CalendlyConfig | None = None  # this campaign's own Calendly (admins); stored encrypted
+    cc_email: Email | None = None
+    extra_mailboxes: list[Email] = Field(default_factory=list, max_length=20)  # more Instantly mailboxes to send from
 
     @model_validator(mode="after")
     def _window(self) -> CampaignIn:
@@ -134,6 +136,8 @@ class CampaignOut(BaseModel):
     example_instructions: str | None
     example_email: str | None
     example_versions: list[str]
+    cc_email: str | None
+    extra_mailboxes: list[str]
     counts: CampaignCounts
     created_at: datetime
     updated_at: datetime
