@@ -223,6 +223,8 @@ async def options(
         try:
             links = await client.associated_companies([b["id"] for b in buyers])
             supplier_ids = {s["id"] for s in suppliers}
+            for buyer_id, ids in (await _suppliers_by_list(client, company_lists, suppliers)).items():
+                links[buyer_id] = links.get(buyer_id, set()) | ids
             buyers = [{**b, "supplier_ids": sorted(links.get(b["id"], set()) & supplier_ids)} for b in buyers]
         except ProviderError as exc:
             # Labels only: the page still works without them.
@@ -296,6 +298,27 @@ async def check_instantly_account(
     accounts = await _instantly_accounts(pool, crypto, http, tenant_id)
     email = _match(accounts, body.email)
     return InstantlyAccountOut(email=email, active=accounts[email] == 1)
+
+
+def supplier_key(name: str) -> str:
+    """The short name a supplier goes by: "Foodea / M.K Food Lion Private Limited" -> "foodea"."""
+    return name.split("/")[0].strip().lower()
+
+
+async def _suppliers_by_list(
+    client: HubSpotClient, company_lists: list[dict[str, str]], suppliers: list[dict[str, str]]
+) -> dict[str, set[str]]:
+    """Buyer -> supplier from list names: "Foodea — U.S. Buyer Prospects" holds Foodea's buyers."""
+    links: dict[str, set[str]] = {}
+    for lst in company_lists:
+        name = lst["name"].strip().lower()
+        if "buyer" not in name:
+            continue
+        owners = {s["id"] for s in suppliers if (key := supplier_key(s["name"])) and name.startswith(key)}
+        if owners:
+            for buyer_id in await client.list_member_ids(lst["id"]):
+                links.setdefault(buyer_id, set()).update(owners)
+    return links
 
 
 async def _by_list(

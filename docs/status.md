@@ -238,7 +238,7 @@ the workflow code and must be checked against a real event before the reply pipe
 - None of the above was tried against real OpenAI / HubSpot / Instantly in production. Everything was checked
   with tests and faked browser sessions. The owner was asked to test: an example on the client page and in a
   campaign, a campaign from the new builder, and log-in-as.
-- HubSpot: buyers need associations to their suppliers for the labels.
+- HubSpot supplier labels: this account links buyers to suppliers by LIST NAME ("Foodea — U.S. Buyer Prospects" holds Foodea's buyers; supplier "Foodea / M.K Food Lion…" goes by the part before " / "), not associations. `_suppliers_by_list` reads that; associations still count too. Buyers only in "US BUYER PROSPECT" (no supplier in the name) stay unlabelled.
 - Per-campaign Calendly: bookings are only counted if that Calendly account also has Gazi's Calendly webhook.
 - Left out on purpose: the old app's sender location/address fields (nothing uses them).
 - Still open from earlier: rotate the exposed KEK/OpenAI key; SendGrid; live Stripe; real end-to-end
