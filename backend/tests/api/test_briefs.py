@@ -58,6 +58,11 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
                 "usage": {"input_tokens": 1200, "output_tokens": 80},
             },
         )
+    if request.url.path == "/crm/v4/associations/companies/companies/batch/read":
+        # Foodco (buyer) is linked to jindal Home (supplier) and to a company that isn't a supplier.
+        return httpx.Response(
+            200, json={"results": [{"from": {"id": "1"}, "to": [{"toObjectId": 2}, {"toObjectId": 9}]}]}
+        )
     if request.url.path.startswith("/crm/v3/lists/") and request.url.path.endswith("/memberships"):
         members = {"20": [{"recordId": "2"}], "21": [{"recordId": "1"}]}
         return httpx.Response(200, json={"results": members.get(request.url.path.split("/")[4], [])})
@@ -166,7 +171,7 @@ async def test_link_shows_the_workspaces_hubspot_data_and_stores_the_answer(bapi
     assert opts["lead_lists"] == [{"id": "10", "name": "Spice importers"}]  # contact lists only
     # Suppliers and buyers come from HubSpot company lists named "...supplier..." / "...buyer...".
     assert opts["suppliers"] == [{"id": "2", "name": "jindal Home"}]
-    assert opts["buyers"] == [{"id": "1", "name": "Foodco"}]
+    assert opts["buyers"] == [{"id": "1", "name": "Foodco", "supplier_ids": ["2"]}]
     assert HUBSPOT_CALLS[0].headers["authorization"] == "Bearer pat-na1-secret-0000"  # this workspace's key
     assert opts["instantly_accounts"] == ["abbas@send.example", "zara@send.example"]  # active mailboxes only
 
@@ -265,7 +270,7 @@ async def test_example_is_written_from_both_companies_and_the_prompt(bapi: Harne
     assert r.json()["findings"] == [
         {"fact": "Foodco opened 12 stores in 2026.", "source": "https://foodco.example/news"}
     ]
-    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 5
+    assert r.json()["body"].endswith("catalogue?") and r.json()["prompt_version"] == 6
     assert len(llm.calls) == 2 and "broke these rules" in llm.calls[1]["user"]
     user = llm.calls[0]["user"]
     assert "Mention our organic range." in user and "name: Jindal Home" in user
@@ -349,7 +354,7 @@ async def test_research_and_files_go_to_openai_responses(
     }
     r = await bapi.client.post(f"/public/brief/{token}/example", json=body)
     assert r.status_code == 200, r.text
-    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 5
+    assert r.json()["subject"] == "Organic spices" and r.json()["prompt_version"] == 6
     assert r.json()["findings"][0]["source"] == "https://foodco.example/about"
     assert "findings" in sent_schema(OPENAI_BODIES[0])
     sent = OPENAI_BODIES[0]

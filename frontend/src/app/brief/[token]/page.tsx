@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 
 import { FindBuyers, type BuyersClient } from "@/components/buyers/FindBuyers";
@@ -8,12 +8,13 @@ import { readEvents } from "@/lib/api";
 
 type Sender = "instantly" | "personal";
 type Choice = { id: string; name: string };
+type BuyerOption = Choice & { supplier_ids?: string[] };
 type Options = {
   workspace: string;
   hubspot_connected: boolean;
   companies: Choice[];
   suppliers: Choice[];
-  buyers: Choice[];
+  buyers: BuyerOption[];
   lead_lists: Choice[];
   instantly_accounts: string[];
   models: string[];
@@ -91,6 +92,9 @@ export default function CampaignBriefPage() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [tab, setTab] = useState<"setup" | "buyers">("setup");
+  const [step, setStep] = useState(0);
+  const [maxStep, setMaxStep] = useState(0); // the furthest step reached: the route lets you jump back to any of them
+  const [attachOn, setAttachOn] = useState(false);
   const [buyersNotice, setBuyersNotice] = useState<{ message: string; tone: "done" | "error" } | null>(null);
   // Find buyers through this link: the API scopes every search to the link that started it.
   const buyersClient = useMemo<BuyersClient>(() => {
@@ -331,288 +335,540 @@ export default function CampaignBriefPage() {
     }
   }
 
+  const bannerFiles = files.filter((f) => f.purpose === "banner");
+  const steps: { title: string; ready: boolean }[] = [
+    { title: "Supplier", ready: Boolean(supplier) },
+    { title: "Buyers", ready: buyers.length > 0 },
+    { title: "Contact list", ready: Boolean(leadList) },
+    { title: "Instructions", ready: Boolean(prompt.trim()) },
+    { title: "Example", ready: exampleReady },
+    { title: "Final email", ready: Boolean(finalEmail.trim()) },
+    { title: "Sender", ready: true },
+  ];
+  const last = steps.length - 1;
+  const go = (to: number) => {
+    setError(null);
+    setStep(to);
+    setMaxStep((m) => Math.max(m, to));
+    window.scrollTo({ top: 0 });
+  };
+  // Enter (or Continue) moves on; the last step saves.
+  function onForm(event: FormEvent) {
+    event.preventDefault();
+    if (step < last) {
+      if (steps[step].ready) go(step + 1);
+      return;
+    }
+    void submit(event);
+  }
+  const supplierName = (id: string) => pick(options?.suppliers ?? [], id)?.name ?? "";
+
   if (loadError || !options) {
     return (
-      <main className="center">
-        <div className="welcome">
-          <div className="wordmark" style={{ padding: 0 }}>
-            Gazi
-          </div>
-          {loadError ? (
-            <p
-              className="notice notice-error"
-              role="alert"
-              style={{ marginTop: 40 }}
-            >
-              {loadError}
-            </p>
-          ) : (
-            <p className="muted" style={{ marginTop: 40 }}>
-              Loading…
-            </p>
-          )}
-        </div>
+      <main className="gz gz-center">
+        <GaziLogo />
+        {loadError ? (
+          <p className="notice notice-error" role="alert">
+            {loadError}
+          </p>
+        ) : (
+          <p className="gz-muted">Loading…</p>
+        )}
       </main>
     );
   }
 
   if (saved) {
     return (
-      <main className="center">
-        <div className="welcome">
-          <div className="wordmark" style={{ padding: 0 }}>
-            Gazi
-          </div>
-          <h1 className="title" style={{ marginTop: 40 }}>
-            Campaign setup saved
-          </h1>
-          <p className="lede">
-            Thanks. We&apos;ll write the emails from this and send them for your
-            approval first.
-          </p>
-          <button
-            className="btn"
-            style={{ marginTop: 24 }}
-            onClick={() => setSaved(false)}
-          >
-            Edit the setup
-          </button>
-        </div>
+      <main className="gz gz-center">
+        <GaziLogo />
+        <h1 className="gz-q">Your campaign setup is saved</h1>
+        <p className="gz-lede">We&apos;ll write the emails from it and send them to you for approval first.</p>
+        <button className="gz-btn" type="button" onClick={() => setSaved(false)}>
+          Edit the setup
+        </button>
       </main>
     );
   }
 
+  const wide = step === 4 || step === 5;
   return (
-    <div className="brief-page">
-      <header className="brief-top">
-        <div className="wordmark" style={{ padding: 0 }}>
-          Gazi
-        </div>
-        <span className="muted small">Campaign setup for {options.workspace}</span>
-      </header>
-
-      <main className="brief">
+    <div className="gz">
+      <header className="gz-top">
+        <GaziLogo />
         {SHOW_FIND_BUYERS && (
-        <div className="tabs" role="tablist" aria-label="Client page" style={{ marginBottom: 28 }}>
-          {(
-            [
-              ["setup", "Campaign setup"],
-              ["buyers", "Find buyers"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              className="tab"
-              aria-selected={tab === key}
-              onClick={() => setTab(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        )}
-        <div>
-          <h1 className="title">{tab === "setup" ? "Set up your campaign" : "Find buyers"}</h1>
-          <p className="lede">
-            {tab === "setup"
-              ? "Tell Gazi who sends the emails, who they go to and how to write them. Then write an example on the right, check it, and save."
-              : "Gazi reads the supplier's catalogues and searches the web for companies in a region that import or would buy these products: import records, websites, directories and news. It takes 5 to 15 minutes."}
-          </p>
-        </div>
-        {!options.hubspot_connected && (
-          <p className="notice notice-plain" style={{ marginTop: 20 }}>
-            Suppliers, buyers and lead lists come from HubSpot, which isn&apos;t connected yet. Ask the person who sent
-            you this link to connect it, then reload.
-          </p>
-        )}
-
-        {tab === "buyers" && (
-          <div style={{ marginTop: 28 }}>
-            {buyersNotice && (
-              <p
-                className={buyersNotice.tone === "error" ? "notice notice-error" : "notice notice-plain"}
-                role="status"
-                style={{ marginBottom: 20 }}
-              >
-                {buyersNotice.message}
-              </p>
-            )}
-            <FindBuyers
-              options={{
-                hubspot_connected: options.hubspot_connected,
-                suppliers: options.suppliers,
-                models: options.models,
-                default_model: options.default_model,
-              }}
-              client={buyersClient}
-              notify={(message, tone = "done") => setBuyersNotice({ message, tone })}
-              canEdit
-            />
+          <div className="gz-switch" role="tablist" aria-label="Client page">
+            {(
+              [
+                ["setup", "Campaign setup"],
+                ["buyers", "Find buyers"],
+              ] as const
+            ).map(([key, label]) => (
+              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
+                {label}
+              </button>
+            ))}
           </div>
         )}
+        <span className="gz-muted gz-ws">{options.workspace}</span>
+      </header>
 
-        <form
-          className="brief-grid"
-          onSubmit={submit}
-          noValidate
-          style={tab === "setup" ? undefined : { display: "none" }} // kept mounted so the answers survive a tab switch
-        >
-          <div className="brief-main">
-            <section className="brief-card" aria-labelledby="s-who">
-              <h2 className="brief-step" id="s-who">
-                <span className="n" aria-hidden="true">1</span>Who it&apos;s from and to
-              </h2>
-              <div className="field-row">
-                <Pick id="b-supplier" label="Supplier" value={supplier} onChange={setSupplier} options={options.suppliers} />
-                <Pick id="b-leads" label="Lead list" value={leadList} onChange={setLeadList} options={options.lead_lists} />
+      {tab === "buyers" && (
+        <main className="gz-main gz-wide">
+          <h1 className="gz-q">Find buyers</h1>
+          <p className="gz-lede">
+            Gazi reads the supplier&apos;s catalogues and searches the web for companies in a region that import or
+            would buy these products. It takes 5 to 15 minutes.
+          </p>
+          {buyersNotice && (
+            <p className={buyersNotice.tone === "error" ? "notice notice-error" : "notice notice-plain"} role="status">
+              {buyersNotice.message}
+            </p>
+          )}
+          <FindBuyers
+            options={{
+              hubspot_connected: options.hubspot_connected,
+              suppliers: options.suppliers,
+              models: options.models,
+              default_model: options.default_model,
+            }}
+            client={buyersClient}
+            notify={(message, tone = "done") => setBuyersNotice({ message, tone })}
+            canEdit
+          />
+        </main>
+      )}
+
+      <form onSubmit={onForm} noValidate style={tab === "setup" ? undefined : { display: "none" }}>
+        <nav className="gz-route" aria-label="Setup steps">
+          <ol>
+            {steps.map((s, i) => (
+              <li key={s.title} data-state={i === step ? "now" : i <= maxStep ? "done" : "later"}>
+                <button
+                  type="button"
+                  disabled={i > maxStep}
+                  aria-current={i === step ? "step" : undefined}
+                  onClick={() => go(i)}
+                >
+                  <span className="gz-port" aria-hidden="true" />
+                  <span className="gz-port-name">{s.title}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <p className="gz-muted gz-count">
+            Step {step + 1} of {steps.length}
+          </p>
+        </nav>
+
+        <main className={wide ? "gz-main gz-wide" : "gz-main"}>
+          {!options.hubspot_connected && (
+            <p className="notice notice-plain">
+              Suppliers, buyers and contact lists come from HubSpot, which isn&apos;t connected yet. Ask the person who
+              sent you this link to connect it, then reload.
+            </p>
+          )}
+
+          {step === 0 && (
+            <Question title="Which supplier is this campaign for?" hint="The company whose products the emails offer.">
+              <label htmlFor="b-supplier" className="sr-only">
+                Supplier
+              </label>
+              <select id="b-supplier" className="gz-input" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
+                <option value="">Choose a supplier</option>
+                {options.suppliers.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </Question>
+          )}
+
+          {step === 1 && (
+            <Question
+              title="Which buyers should hear from you?"
+              hint="Every buyer you pick gets the same campaign. Labels show the supplier each buyer is linked to in HubSpot."
+            >
+              <BuyerSelect
+                options={options.buyers}
+                selected={buyers}
+                onChange={setBuyers}
+                supplier={supplier}
+                supplierName={supplierName}
+              />
+            </Question>
+          )}
+
+          {step === 2 && (
+            <Question title="Which contact list holds the people to email?" hint="A contact list from HubSpot.">
+              <label htmlFor="b-leads" className="sr-only">
+                Contact list
+              </label>
+              <select id="b-leads" className="gz-input" value={leadList} onChange={(e) => setLeadList(e.target.value)}>
+                <option value="">Choose a list</option>
+                {options.lead_lists.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </Question>
+          )}
+
+          {step === 3 && (
+            <Question
+              title="How should the email read?"
+              hint="Your words are the only writing instructions Gazi follows: the angle, the tone, the length, what to mention and what to avoid."
+            >
+              <label htmlFor="b-prompt" className="sr-only">
+                Instructions
+              </label>
+              <textarea
+                id="b-prompt"
+                className="gz-input gz-area"
+                rows={8}
+                placeholder="e.g. Offer our certified organic turmeric and chilli. Friendly, under 100 words, end with a question about a sample."
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+              />
+              <div className="gz-row">
+                <div className="gz-field">
+                  <label htmlFor="b-model">AI model</label>
+                  <ModelSelect options={options} value={model || options.default_model} onChange={setModel} />
+                </div>
+                <label className="gz-check">
+                  <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
+                  <span>
+                    Research online
+                    <small>Search the web for facts about both companies first.</small>
+                  </span>
+                </label>
               </div>
-              <BuyerPicker options={options.buyers} selected={buyers} onChange={setBuyers} />
-            </section>
-
-            <section className="brief-card" aria-labelledby="s-how">
-              <h2 className="brief-step" id="s-how">
-                <span className="n" aria-hidden="true">2</span>How Gazi should write
-              </h2>
-              <div className="field">
-                <label htmlFor="b-prompt">Prompt</label>
-                <textarea
-                  id="b-prompt"
-                  className="input textarea"
-                  rows={9}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
+              <label className="gz-check">
+                <input
+                  type="checkbox"
+                  checked={attachOn || files.length > 0}
+                  disabled={files.length > 0}
+                  onChange={(e) => setAttachOn(e.target.checked)}
                 />
-                <span className="hint">The angle, the tone, what to mention and what to avoid.</span>
-              </div>
-
-              <div className="field">
-                <span style={{ fontSize: "var(--t-14)", fontWeight: 500 }}>Attachments</span>
-                {files.length > 0 && (
-                  <ul className="chips" aria-label="Attached files">
-                    {files.map((f) => (
-                      <li key={f.id} className="chip">
-                        {f.purpose === "banner" && <strong>Banner · </strong>}
-                        {f.name}
-                        <button
-                          type="button"
-                          className="link-button"
-                          aria-label={`Remove ${f.name}`}
-                          onClick={() => setFiles((list) => list.filter((x) => x.id !== f.id))}
-                        >
-                          ×
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="file-pick">
-                  <label htmlFor="b-files">Files for the AI to read</label>
-                  <input
-                    id="b-files"
-                    type="file"
-                    accept="application/pdf,image/png,image/jpeg"
-                    multiple
-                    disabled={uploading || files.length >= MAX_FILES}
-                    onChange={(e) => {
-                      void addFiles(e.target.files, "reference");
-                      e.target.value = "";
-                    }}
-                    aria-describedby="b-files-hint"
-                  />
-                </div>
-                <div className="file-pick">
-                  <label htmlFor="b-banners">Banner images for the email</label>
-                  <input
-                    id="b-banners"
-                    type="file"
-                    accept="image/png,image/jpeg"
-                    multiple
-                    disabled={uploading || files.length >= MAX_FILES}
-                    onChange={(e) => {
-                      void addFiles(e.target.files, "banner");
-                      e.target.value = "";
-                    }}
-                    aria-describedby="b-files-hint"
-                  />
-                </div>
-                {fileError ? (
-                  <span id="b-files-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
-                    {fileError}
-                  </span>
-                ) : (
-                  <span id="b-files-hint" className="hint">
-                    {uploading
-                      ? "Uploading…"
-                      : `Optional. Files for the AI: catalogue, price list, company profile (PDF, PNG or JPEG). Banners: images shown in the first email, where you choose. Up to ${MAX_FILES} files, ${MAX_FILE_MB} MB each, ${MAX_AI_MB} MB in all. Refer to them by name in the prompt to say what each is for.`}
-                  </span>
-                )}
-              </div>
-              {files.some((f) => f.purpose === "banner") && (
-                <div className="field">
-                  <label htmlFor="b-banner-pos">Banner position</label>
-                  <select
-                    id="b-banner-pos"
-                    className="input select"
-                    value={bannerPosition}
-                    onChange={(e) => setBannerPosition(e.target.value as typeof bannerPosition)}
-                  >
-                    <option value="middle">After the first paragraph (recommended)</option>
-                    <option value="top">At the top</option>
-                    <option value="bottom">Above the signature</option>
-                  </select>
-                  <span className="hint">
-                    First email only. An image at the very top makes a cold email look like an advert, so after the
-                    opening line usually does better.
-                  </span>
+                <span>
+                  Add attachments
+                  <small>A catalogue or price list for the AI to read, or a banner image for the email.</small>
+                </span>
+              </label>
+              {(attachOn || files.length > 0) && (
+                <div className="gz-attach">
+                  {files.length > 0 && (
+                    <ul className="chips" aria-label="Attached files">
+                      {files.map((f) => (
+                        <li key={f.id} className="chip">
+                          {f.purpose === "banner" && <strong>Banner: </strong>}
+                          {f.name}
+                          <button
+                            type="button"
+                            className="link-button"
+                            aria-label={`Remove ${f.name}`}
+                            onClick={() => setFiles((list) => list.filter((x) => x.id !== f.id))}
+                          >
+                            ×
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="gz-row">
+                    <div className="gz-field">
+                      <label htmlFor="b-files">Files for the AI to read</label>
+                      <input
+                        id="b-files"
+                        type="file"
+                        accept="application/pdf,image/png,image/jpeg"
+                        multiple
+                        disabled={uploading || files.length >= MAX_FILES}
+                        onChange={(e) => {
+                          void addFiles(e.target.files, "reference");
+                          e.target.value = "";
+                        }}
+                        aria-describedby="b-files-hint"
+                      />
+                    </div>
+                    <div className="gz-field">
+                      <label htmlFor="b-banners">Banner images for the email</label>
+                      <input
+                        id="b-banners"
+                        type="file"
+                        accept="image/png,image/jpeg"
+                        multiple
+                        disabled={uploading || files.length >= MAX_FILES}
+                        onChange={(e) => {
+                          void addFiles(e.target.files, "banner");
+                          e.target.value = "";
+                        }}
+                        aria-describedby="b-files-hint"
+                      />
+                    </div>
+                  </div>
+                  {fileError ? (
+                    <p id="b-files-hint" className="gz-hint gz-error" role="alert">
+                      {fileError}
+                    </p>
+                  ) : (
+                    <p id="b-files-hint" className="gz-hint">
+                      {uploading
+                        ? "Uploading…"
+                        : `PDF, PNG or JPEG. Up to ${MAX_FILES} files, ${MAX_FILE_MB} MB each, ${MAX_AI_MB} MB in all. Name a file in your instructions to say what it's for.`}
+                    </p>
+                  )}
                 </div>
               )}
-            </section>
+            </Question>
+          )}
 
-            <section className="brief-card" aria-labelledby="s-sender">
-              <h2 className="brief-step" id="s-sender">
-                <span className="n" aria-hidden="true">3</span>Sender
-              </h2>
-              <fieldset className="field">
-                <legend className="sr-only">Email sender</legend>
-                <div className="choice-row">
-                  <label className="choice">
-                    <input
-                      type="radio"
-                      name="sender"
-                      checked={sender === "instantly"}
-                      onChange={() => setSender("instantly")}
-                    />
-                    <span>
-                      <span className="row-name">Instantly</span>
-                      <span className="row-desc">A mailbox connected in Instantly</span>
-                    </span>
+          {step === 4 && (
+            <Question
+              title="Write an example"
+              hint="Gazi writes one email so you can check the wording. Ask for changes until it reads right; every draft is kept."
+            >
+              <div className="gz-split">
+                <div className="gz-stack">
+                  {buyers.length > 1 && (
+                    <div className="gz-field">
+                      <label htmlFor="b-example-for">Example for</label>
+                      <select
+                        id="b-example-for"
+                        className="gz-input"
+                        value={buyer}
+                        onChange={(e) => setPreviewBuyer(e.target.value)}
+                      >
+                        {buyers.map((id) => (
+                          <option key={id} value={id}>
+                            {pick(options.buyers, id)?.name ?? id}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {exampleStream ? (
+                    <button className="gz-btn" type="button" onClick={() => exampleStream.abort()}>
+                      {searching ? "Searching the web… Stop" : "Writing… Stop"}
+                    </button>
+                  ) : (
+                    <button
+                      className={example ? "gz-btn" : "gz-btn gz-btn-primary"}
+                      type="button"
+                      disabled={writing || !supplier || !buyer || !prompt.trim()}
+                      onClick={() => void writeExample()}
+                    >
+                      {example ? "Write a new one" : "Write the example"}
+                    </button>
+                  )}
+                  <label htmlFor="b-example" className="sr-only">
+                    Latest draft
                   </label>
-                  <label className="choice">
-                    <input
-                      type="radio"
-                      name="sender"
-                      checked={sender === "personal"}
-                      onChange={() => setSender("personal")}
-                    />
-                    <span>
-                      <span className="row-name">Personal</span>
-                      <span className="row-desc">One of your connected Gmail accounts</span>
-                    </span>
-                  </label>
+                  <textarea
+                    id="b-example"
+                    className="gz-input gz-area gz-draft"
+                    rows={14}
+                    value={example}
+                    readOnly
+                    placeholder="The draft appears here as Gazi writes it."
+                  />
+                  {exampleError && (
+                    <p className="gz-hint gz-error" role="alert">
+                      {exampleError}
+                    </p>
+                  )}
+                  {example.trim() && (
+                    <div className="gz-field">
+                      <label htmlFor="b-changes">Change something</label>
+                      <div className="gz-inline">
+                        <input
+                          id="b-changes"
+                          className="gz-input"
+                          placeholder="e.g. Shorter, and mention the organic certificate"
+                          value={changes}
+                          maxLength={2000}
+                          onChange={(e) => setChanges(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && changes.trim() && !writing) {
+                              e.preventDefault(); // Enter rewrites instead of moving on
+                              void writeExample(true);
+                            }
+                          }}
+                        />
+                        <button
+                          className="gz-btn"
+                          type="button"
+                          disabled={writing || !changes.trim() || !supplier || !buyer || !prompt.trim()}
+                          onClick={() => void writeExample(true)}
+                        >
+                          {writing ? "Rewriting…" : "Rewrite"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {revisions.length > 0 && (
+                    <div className="gz-field">
+                      <span className="gz-label">Changes so far</span>
+                      <ol className="gz-changes">
+                        {revisions.map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                 </div>
-              </fieldset>
+                <div className="gz-stack">
+                  <span className="gz-label">Versions</span>
+                  {versions.length === 0 ? (
+                    <p className="gz-muted">Each finished draft is kept here, so nothing is lost when you ask for changes.</p>
+                  ) : (
+                    <ol className="gz-versions">
+                      {versions.map((v, i) => (
+                        <li key={i}>
+                          <details open={i === versions.length - 1}>
+                            <summary>
+                              Version {i + 1}
+                              <span>{i === 0 ? "First draft" : `After change ${i}`}</span>
+                            </summary>
+                            <div className="gz-version-text">{v}</div>
+                            <div className="gz-inline">
+                              <button
+                                className="gz-btn gz-btn-small"
+                                type="button"
+                                onClick={() => {
+                                  setFinalEmail(v);
+                                  go(5);
+                                }}
+                              >
+                                Use as final email
+                              </button>
+                              <button
+                                className="gz-btn gz-btn-small gz-btn-quiet"
+                                type="button"
+                                onClick={() => void navigator.clipboard.writeText(v)}
+                              >
+                                Copy
+                              </button>
+                            </div>
+                          </details>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  {findings.length > 0 && (
+                    <div className="gz-field">
+                      <span className="gz-label">What Gazi used</span>
+                      <ul className="findings">
+                        {findings.map((f, i) => (
+                          <li key={i}>
+                            <span>{f.fact}</span>
+                            <Source value={f.source} />
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="gz-hint">Check these. Facts from the web can be out of date.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+              {example.trim() && !exampleReady && !writing && (
+                <p className="gz-hint gz-error">
+                  You changed an earlier answer since this was written. Write a new one to continue.
+                </p>
+              )}
+            </Question>
+          )}
 
+          {step === 5 && (
+            <Question
+              title="Your final email"
+              hint="This is what gets sent. It starts from the first draft: paste another version in or edit it by hand."
+            >
+              <div className="gz-split">
+                <div className="gz-stack">
+                  <label htmlFor="b-final" className="sr-only">
+                    Final email
+                  </label>
+                  <textarea
+                    id="b-final"
+                    className="gz-input gz-area"
+                    rows={14}
+                    value={finalEmail}
+                    onChange={(e) => setFinalEmail(e.target.value)}
+                  />
+                  <div className="gz-field">
+                    <label htmlFor="b-signature">Signature</label>
+                    <textarea
+                      id="b-signature"
+                      className="gz-input gz-area"
+                      rows={4}
+                      maxLength={2000}
+                      placeholder={"Your name\nCompany\nPhone"}
+                      value={signature}
+                      onChange={(e) => setSignature(e.target.value)}
+                    />
+                    <p className="gz-hint">Added under every email. Stored encrypted.</p>
+                  </div>
+                  {bannerFiles.length > 0 && (
+                    <div className="gz-field">
+                      <label htmlFor="b-banner-pos">Banner position</label>
+                      <select
+                        id="b-banner-pos"
+                        className="gz-input"
+                        value={bannerPosition}
+                        onChange={(e) => setBannerPosition(e.target.value as typeof bannerPosition)}
+                      >
+                        <option value="middle">After the first paragraph (recommended)</option>
+                        <option value="top">At the top</option>
+                        <option value="bottom">Above the signature</option>
+                      </select>
+                      <p className="gz-hint">First email only. A banner at the very top makes a cold email look like an advert.</p>
+                    </div>
+                  )}
+                </div>
+                <div className="gz-stack">
+                  <span className="gz-label">How the buyer sees it</span>
+                  <EmailPreview
+                    text={finalEmail}
+                    banners={bannerFiles.filter((f) => f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
+                    position={bannerPosition}
+                    signature={signature}
+                  />
+                </div>
+              </div>
+            </Question>
+          )}
+
+          {step === 6 && (
+            <Question title="Who sends it?" hint="The mailbox the campaign sends from. Replies come back to it.">
+              <fieldset className="gz-cards">
+                <legend className="sr-only">Email sender</legend>
+                <label className="gz-card">
+                  <input type="radio" name="sender" checked={sender === "instantly"} onChange={() => setSender("instantly")} />
+                  <span>
+                    <strong>Instantly</strong>
+                    <small>A mailbox connected in Instantly</small>
+                  </span>
+                </label>
+                <label className="gz-card">
+                  <input type="radio" name="sender" checked={sender === "personal"} onChange={() => setSender("personal")} />
+                  <span>
+                    <strong>Personal</strong>
+                    <small>One of your connected Gmail accounts</small>
+                  </span>
+                </label>
+              </fieldset>
               {sender === "instantly" ? (
-                <div className="field">
+                <div className="gz-field">
                   <label htmlFor="b-instantly">Instantly email accounts</label>
                   {mailboxes.length > 0 && (
                     <ul className="chips" aria-label="Added email accounts">
                       {mailboxes.map((m) => (
                         <li key={m.email} className="chip">
                           {m.email}
-                          {!m.active && <span className="muted"> (not active in Instantly)</span>}
+                          {!m.active && <span className="gz-muted"> (not active in Instantly)</span>}
                           <button
                             type="button"
                             className="link-button"
@@ -625,10 +881,10 @@ export default function CampaignBriefPage() {
                       ))}
                     </ul>
                   )}
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div className="gz-inline">
                     <input
                       id="b-instantly"
-                      className="input"
+                      className="gz-input"
                       type="email"
                       list="b-instantly-list"
                       autoComplete="off"
@@ -640,7 +896,7 @@ export default function CampaignBriefPage() {
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
-                          e.preventDefault(); // Enter adds the address instead of submitting the form
+                          e.preventDefault(); // Enter adds the address instead of saving
                           void addMailbox();
                         }
                       }}
@@ -648,7 +904,7 @@ export default function CampaignBriefPage() {
                       aria-describedby="b-instantly-hint"
                     />
                     <button
-                      className="btn"
+                      className="gz-btn"
                       type="button"
                       disabled={checking || !instantlyAccount.trim()}
                       onClick={() => void addMailbox()}
@@ -661,21 +917,14 @@ export default function CampaignBriefPage() {
                       <option key={a} value={a} />
                     ))}
                   </datalist>
-                  {mailboxError ? (
-                    <span id="b-instantly-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
-                      {mailboxError}
-                    </span>
-                  ) : (
-                    <span id="b-instantly-hint" className="hint">
-                      Type a sending mailbox and press Enter. Gazi checks it exists in Instantly. Add as many as you
-                      like.
-                    </span>
-                  )}
+                  <p id="b-instantly-hint" className={mailboxError ? "gz-hint gz-error" : "gz-hint"} role={mailboxError ? "alert" : undefined}>
+                    {mailboxError ?? "Type a mailbox and press Enter. Gazi checks it exists in Instantly. Add as many as you like."}
+                  </p>
                 </div>
               ) : (
-                <div className="field">
+                <div className="gz-field">
                   <label htmlFor="b-gmail">Gmail account</label>
-                  <select id="b-gmail" className="input select" value={gmail} onChange={(e) => setGmail(e.target.value)}>
+                  <select id="b-gmail" className="gz-input" value={gmail} onChange={(e) => setGmail(e.target.value)}>
                     <option value="">
                       {options.gmail_accounts.length ? "Choose an account" : "No Gmail accounts connected yet"}
                     </option>
@@ -685,284 +934,106 @@ export default function CampaignBriefPage() {
                   </select>
                 </div>
               )}
-
-              <div className="field">
-                <label htmlFor="b-cc">Cc</label>
+              <div className="gz-field">
+                <label htmlFor="b-cc">Cc (optional)</label>
                 <input
                   id="b-cc"
-                  className="input"
+                  className="gz-input"
                   type="email"
                   placeholder="sales@yourcompany.com"
                   value={cc}
                   onChange={(e) => setCc(e.target.value)}
                 />
-                <span className="hint">Optional. Copied on every email in the campaign.</span>
               </div>
-              <div className="field">
-                <label htmlFor="b-signature">Signature</label>
-                <textarea
-                  id="b-signature"
-                  className="input textarea"
-                  rows={4}
-                  maxLength={2000}
-                  placeholder={"Abbas Husain\nHusaina Global Inc.\n+1 312 000 0000"}
-                  value={signature}
-                  onChange={(e) => setSignature(e.target.value)}
-                />
-                <span className="hint">Added under every email. Stored encrypted.</span>
-              </div>
-            </section>
-          </div>
+              <dl className="gz-review">
+                <dt>Supplier</dt>
+                <dd>{supplierName(supplier)}</dd>
+                <dt>Buyers</dt>
+                <dd>{buyers.map((id) => pick(options.buyers, id)?.name).join(", ")}</dd>
+                <dt>Contact list</dt>
+                <dd>{pick(options.lead_lists, leadList)?.name}</dd>
+                <dt>Final email</dt>
+                <dd>{finalEmail.split("\n")[0].replace(/^subject:\s*/i, "")}</dd>
+              </dl>
+            </Question>
+          )}
 
-          <aside className="brief-side" aria-label="Example email">
-            <section className="brief-card" aria-labelledby="s-example">
-              <div className="brief-side-head">
-                <h2 className="brief-step" id="s-example">
-                  <span className="n" aria-hidden="true">4</span>Example email
-                </h2>
-                <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                  <label htmlFor="b-model" className="sr-only">
-                    Model
-                  </label>
-                  <select
-                    id="b-model"
-                    className="input select"
-                    style={{ height: 34, width: "auto" }}
-                    value={model || options.default_model}
-                    onChange={(e) => setModel(e.target.value)}
-                    title="The AI model that writes the example"
-                  >
-                    {options.models.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                        {m === options.default_model ? " (default)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="check">
-                    <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
-                    <span>Research online</span>
-                  </label>
-                </div>
-              </div>
-              {buyers.length > 1 && (
-                <div className="field">
-                  <label htmlFor="b-example-for">Example for</label>
-                  <select
-                    id="b-example-for"
-                    className="input select"
-                    value={buyer}
-                    onChange={(e) => setPreviewBuyer(e.target.value)}
-                  >
-                    {buyers.map((id) => (
-                      <option key={id} value={id}>
-                        {pick(options.buyers, id)?.name ?? id}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="hint">
-                    One example is enough to check the wording: the campaign writes to all {buyers.length} buyers the
-                    same way.
-                  </span>
-                </div>
-              )}
-              {exampleStream ? (
-                <button className="btn btn-block" type="button" onClick={() => exampleStream.abort()}>
-                  {searching ? "Searching the web… (Stop)" : "Writing… (Stop)"}
-                </button>
-              ) : (
-                <button
-                  className="btn btn-block"
-                  type="button"
-                  disabled={writing || !supplier || !buyer || !prompt.trim()}
-                  onClick={() => void writeExample()}
-                >
-                  {example ? "Write again" : "Write example"}
-                </button>
-              )}
-              <label htmlFor="b-example" className="sr-only">
-                Example email
-              </label>
-              <textarea
-                id="b-example"
-                className="input textarea"
-                rows={14}
-                value={example}
-                readOnly
-                placeholder="Choose a supplier and at least one buyer and write the prompt, then click Write example. The AI's draft appears here; your final email goes in the box below."
-                aria-describedby="b-example-hint"
-              />
-              {exampleError ? (
-                <span id="b-example-hint" className="hint" role="alert" style={{ color: "var(--danger)" }}>
-                  {exampleError}
-                </span>
-              ) : (
-                <span id="b-example-hint" className="hint">
-                  The AI&apos;s latest draft. Ask for changes below; every draft is kept under Versions, and the one you
-                  like goes into the Final email.
-                </span>
-              )}
-              {example.trim() && (
-                <div className="field">
-                  <label htmlFor="b-changes">Change something</label>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <input
-                      id="b-changes"
-                      className="input"
-                      placeholder="e.g. Make it shorter and mention the organic certification"
-                      value={changes}
-                      maxLength={2000}
-                      onChange={(e) => setChanges(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && changes.trim() && !writing) {
-                          e.preventDefault(); // Enter rewrites instead of submitting the form
-                          void writeExample(true);
-                        }
-                      }}
-                    />
-                    <button
-                      className="btn"
-                      type="button"
-                      disabled={writing || !changes.trim() || !supplier || !buyer || !prompt.trim()}
-                      onClick={() => void writeExample(true)}
-                    >
-                      {writing ? "Rewriting…" : "Rewrite"}
-                    </button>
-                  </div>
-                  {revisions.length > 0 && (
-                    <div className="hint">
-                      Changes so far:
-                      <ol className="changes">
-                        {revisions.map((r, i) => (
-                          <li key={i}>{r}</li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-
-            {versions.length > 0 && (
-              <section className="brief-card" aria-labelledby="s-versions">
-                <h2 className="section-title" id="s-versions" style={{ fontSize: "var(--t-15)" }}>
-                  Versions
-                </h2>
-                <ol className="versions">
-                  {versions.map((v, i) => (
-                    <li key={i}>
-                      <details open={i === versions.length - 1}>
-                        <summary>
-                          Version {i + 1}
-                          <span className="muted small">
-                            {i === 0 ? " · first draft" : ` · after change ${i}: ${revisions[i - 1] ?? ""}`}
-                          </span>
-                        </summary>
-                        <div className="version-text">{v}</div>
-                        <div style={{ display: "flex", gap: 8 }}>
-                          <button className="btn btn-quiet" type="button" onClick={() => setFinalEmail(v)}>
-                            Use in final email
-                          </button>
-                          <button
-                            className="btn btn-quiet"
-                            type="button"
-                            onClick={() => void navigator.clipboard.writeText(v)}
-                          >
-                            Copy
-                          </button>
-                        </div>
-                      </details>
-                    </li>
-                  ))}
-                </ol>
-              </section>
+          {error && (
+            <p className="notice notice-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="gz-nav">
+            {step > 0 ? (
+              <button className="gz-btn gz-btn-quiet" type="button" onClick={() => go(step - 1)}>
+                Back
+              </button>
+            ) : (
+              <span />
             )}
-
-
-
-            {findings.length > 0 && (
-              <section className="brief-card" aria-labelledby="s-findings">
-                <h2 className="section-title" id="s-findings" style={{ fontSize: "var(--t-15)" }}>
-                  What Gazi used
-                </h2>
-                <ul className="findings">
-                  {findings.map((f, i) => (
-                    <li key={i}>
-                      <span>{f.fact}</span>
-                      <Source value={f.source} />
-                    </li>
-                  ))}
-                </ul>
-                <span className="hint">Check these before saving. Facts from the web can be out of date.</span>
-              </section>
-            )}
-          </aside>
-
-          <div className="brief-wide">
-            <div className="brief-final">
-              {versions.length > 0 && (
-                <section className="brief-card" aria-labelledby="s-final">
-                  <h2 className="brief-step" id="s-final">
-                    <span className="n" aria-hidden="true">5</span>Final email
-                  </h2>
-                  <div className="field">
-                    <label htmlFor="b-final" className="sr-only">
-                      Final email
-                    </label>
-                    <textarea
-                      id="b-final"
-                      className="input textarea"
-                      rows={12}
-                      value={finalEmail}
-                      onChange={(e) => setFinalEmail(e.target.value)}
-                      aria-describedby="b-final-hint"
-                    />
-                    <span id="b-final-hint" className="hint">
-                      This is the email that is saved and sent. It starts from the first version: pick another with
-                      &quot;Use in final email&quot;, paste one in, or edit it by hand.
-                    </span>
-                  </div>
-                </section>
-              )}
-              {finalEmail.trim() && (
-                <section className="brief-card" aria-labelledby="s-preview">
-                  <h2 className="section-title" id="s-preview" style={{ fontSize: "var(--t-15)" }}>
-                    Preview
-                  </h2>
-                  <EmailPreview
-                    text={finalEmail}
-                    banners={files.filter((f) => f.purpose === "banner" && f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
-                    position={bannerPosition}
-                    signature={signature}
-                  />
-                </section>
-              )}
-            </div>
-            <div className="brief-card brief-save">
-              {error && (
-                <p className="notice notice-error" role="alert">
-                  {error}
-                </p>
-              )}
+            {step < last ? (
+              <button className="gz-btn gz-btn-primary" type="submit" disabled={!steps[step].ready}>
+                Continue
+              </button>
+            ) : (
               <button
-                className="btn btn-primary btn-block"
+                className="gz-btn gz-btn-primary"
                 type="submit"
                 disabled={busy || !exampleReady || !finalEmail.trim()}
               >
                 {busy ? "Saving…" : "Save campaign setup"}
               </button>
-              {!exampleReady && (
-                <p className="hint">
-                  {example.trim()
-                    ? "Something changed since the example was written. Write it again and check it before saving."
-                    : "Write the example and check it first. Nothing is saved until you do."}
-                </p>
-              )}
-            </div>
+            )}
           </div>
-        </form>
-      </main>
+        </main>
+      </form>
     </div>
+  );
+}
+
+// One survey screen: the question gets focus when it appears, so keyboard and screen-reader users land on it.
+function Question(props: { title: string; hint: string; children: ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <section className="gz-step">
+      <h1 className="gz-q" ref={ref} tabIndex={-1}>
+        {props.title}
+      </h1>
+      <p className="gz-lede">{props.hint}</p>
+      {props.children}
+    </section>
+  );
+}
+
+// shortcut: text wordmark until the real Gazi AI logo file is added; swap the contents for the logo image then.
+function GaziLogo() {
+  return (
+    <span className="gz-logo" aria-label="Gazi AI">
+      Gazi<span aria-hidden="true">AI</span>
+    </span>
+  );
+}
+
+// Models grouped by provider. Only OpenAI runs today; the others are listed so it's clear they're on the way.
+function ModelSelect(props: { options: Options; value: string; onChange: (v: string) => void }) {
+  return (
+    <select id="b-model" className="gz-input" value={props.value} onChange={(e) => props.onChange(e.target.value)}>
+      <optgroup label="OpenAI">
+        {props.options.models.map((m) => (
+          <option key={m} value={m}>
+            {m}
+            {m === props.options.default_model ? " (default)" : ""}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Google Gemini">
+        <option disabled>Coming soon</option>
+      </optgroup>
+      <optgroup label="Anthropic Claude">
+        <option disabled>Coming soon</option>
+      </optgroup>
+    </select>
   );
 }
 
@@ -984,51 +1055,96 @@ function Source({ value }: { value: string }) {
   return <span className="src">{value === "HubSpot" ? "HubSpot" : `File · ${value}`}</span>;
 }
 
-// Several buyers can share one setup. A searchable checklist: a plain <select multiple> is hard to use.
-function BuyerPicker(props: { options: Choice[]; selected: string[]; onChange: (ids: string[]) => void }) {
+// Buyers in a dropdown: search, tick several, each labelled with the supplier(s) it's linked to in HubSpot.
+// Buyers linked to the chosen supplier come first.
+function BuyerSelect(props: {
+  options: BuyerOption[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  supplier: string;
+  supplierName: (id: string) => string;
+}) {
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const shown = props.options.filter((o) => o.name.toLowerCase().includes(query.trim().toLowerCase()));
-  const allShown = shown.length > 0 && shown.every((o) => props.selected.includes(o.id));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const q = query.trim().toLowerCase();
+  const shown = props.options.filter((o) => o.name.toLowerCase().includes(q));
+  const linked = shown.filter((o) => o.supplier_ids?.includes(props.supplier));
+  const others = shown.filter((o) => !o.supplier_ids?.includes(props.supplier));
   const toggle = (id: string) =>
     props.onChange(props.selected.includes(id) ? props.selected.filter((x) => x !== id) : [...props.selected, id]);
-  const toggleShown = () =>
-    props.onChange(
-      allShown
-        ? props.selected.filter((id) => !shown.some((o) => o.id === id))
-        : [...props.selected, ...shown.map((o) => o.id).filter((id) => !props.selected.includes(id))],
-    );
+  const row = (o: BuyerOption) => (
+    <label key={o.id} className="gz-option">
+      <input type="checkbox" checked={props.selected.includes(o.id)} onChange={() => toggle(o.id)} />
+      <span className="gz-option-name">{o.name}</span>
+      <span className="gz-tags">
+        {(o.supplier_ids ?? []).length === 0 ? (
+          <span className="gz-tag gz-tag-none">No supplier linked</span>
+        ) : (
+          (o.supplier_ids ?? []).map((sid) => (
+            <span key={sid} className="gz-tag">
+              {props.supplierName(sid) || "Supplier"}
+            </span>
+          ))
+        )}
+      </span>
+    </label>
+  );
   return (
-    <fieldset className="field">
-      <legend style={{ fontSize: "var(--t-14)", fontWeight: 500 }}>
-        Buyers{" "}
-        <span className="muted" style={{ fontWeight: 400 }}>
-          ({props.selected.length} selected)
-        </span>
-      </legend>
-      <div style={{ display: "flex", gap: 8 }}>
-        <input
-          className="input"
-          type="search"
-          placeholder="Search buyers"
-          aria-label="Search buyers"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <button className="btn" type="button" onClick={toggleShown} disabled={shown.length === 0}>
-          {allShown ? "Clear" : query.trim() ? "Select shown" : "Select all"}
-        </button>
-      </div>
-      <div className="checklist" role="group" aria-label="Buyers">
-        {shown.map((o) => (
-          <label key={o.id} className="check">
-            <input type="checkbox" checked={props.selected.includes(o.id)} onChange={() => toggle(o.id)} />
-            <span>{o.name}</span>
-          </label>
-        ))}
-        {shown.length === 0 && <span className="muted small">No buyers match.</span>}
-      </div>
-      <span className="hint">The campaign uses the same sender, prompt and example style for every buyer you tick.</span>
-    </fieldset>
+    <div className="gz-combo" ref={box} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+      <button
+        type="button"
+        className="gz-input gz-combo-button"
+        aria-expanded={open}
+        aria-controls="b-buyer-list"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {props.selected.length === 0
+          ? "Choose buyers"
+          : `${props.selected.length} buyer${props.selected.length === 1 ? "" : "s"} selected`}
+      </button>
+      {open && (
+        <div className="gz-combo-panel" id="b-buyer-list" role="group" aria-label="Buyers">
+          <input
+            className="gz-input"
+            type="search"
+            placeholder="Search buyers"
+            aria-label="Search buyers"
+            value={query}
+            autoFocus
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+          />
+          <div className="gz-combo-list">
+            {linked.length > 0 && <p className="gz-group">Linked to {props.supplierName(props.supplier)}</p>}
+            {linked.map(row)}
+            {others.length > 0 && linked.length > 0 && <p className="gz-group">Other buyers</p>}
+            {others.map(row)}
+            {shown.length === 0 && <p className="gz-muted">No buyers match.</p>}
+          </div>
+        </div>
+      )}
+      {props.selected.length > 0 && (
+        <ul className="chips" aria-label="Selected buyers">
+          {props.selected.map((id) => (
+            <li key={id} className="chip">
+              {props.options.find((o) => o.id === id)?.name ?? id}
+              <button type="button" className="link-button" aria-label="Remove" onClick={() => toggle(id)}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -1062,34 +1178,6 @@ function EmailPreview(props: {
           {props.signature.trim()}
         </div>
       )}
-    </div>
-  );
-}
-
-function Pick(props: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  options: Choice[];
-}) {
-  return (
-    <div className="field">
-      <label htmlFor={props.id}>{props.label}</label>
-      <select
-        id={props.id}
-        className="input select"
-        style={{ width: "100%", minWidth: 0 }}
-        value={props.value}
-        onChange={(e) => props.onChange(e.target.value)}
-      >
-        <option value="">Choose</option>
-        {props.options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.name}
-          </option>
-        ))}
-      </select>
     </div>
   );
 }

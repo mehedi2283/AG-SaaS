@@ -33,6 +33,7 @@ from app.domain.briefs.schemas import (
     BriefLinkOut,
     BriefOptions,
     BriefSubmissionOut,
+    BuyerChoice,
     Choice,
     ExampleIn,
     ExampleOut,
@@ -194,7 +195,7 @@ async def options(
         ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
     companies: list[dict[str, str]] = []
     suppliers: list[dict[str, str]] = []
-    buyers: list[dict[str, str]] = []
+    buyers: list[dict[str, Any]] = []
     lists: list[dict[str, str]] = []
     if "hubspot" in configs:
         client = HubSpotClient(http, configs["hubspot"]["api_key"])
@@ -208,6 +209,13 @@ async def options(
             raise ServiceUnavailable(
                 "HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable"
             ) from exc
+        try:
+            links = await client.associated_companies([b["id"] for b in buyers])
+            supplier_ids = {s["id"] for s in suppliers}
+            buyers = [{**b, "supplier_ids": sorted(links.get(b["id"], set()) & supplier_ids)} for b in buyers]
+        except ProviderError as exc:
+            # Labels only: the page still works without them.
+            log.warning("brief.hubspot_associations_failed", status=exc.status, error_code="hubspot_associations")
     mailboxes: list[str] = []
     if "instantly" in configs:
         try:
@@ -221,7 +229,7 @@ async def options(
         hubspot_connected="hubspot" in configs,
         companies=[Choice(**c) for c in companies],
         suppliers=[Choice(**c) for c in suppliers],
-        buyers=[Choice(**c) for c in buyers],
+        buyers=[BuyerChoice(**c) for c in buyers],
         lead_lists=[Choice(**x) for x in lists],
         instantly_accounts=mailboxes,
         gmail_accounts=[],
