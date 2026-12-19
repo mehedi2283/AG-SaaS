@@ -143,7 +143,8 @@ the old gazi_ai app), don't start this repo's Nginx and Certbot. `infra/docker-c
 and publishes the web app on `127.0.0.1:3100` and the API on `127.0.0.1:8100`:
 
 - The host Nginx gets a site for the domain that sends `/api/` and `/webhooks/` and `/healthz` to `127.0.0.1:8100`,
-  `/auth/v1/` to Supabase's gateway on `127.0.0.1:8000`, and everything else to `127.0.0.1:3100`, with the same
+  `/auth/v1/` to Supabase's gateway on `127.0.0.1:8000`, `/v2` (the previous web app, built from the frozen branch `claude/v2-frozen`)
+  to `127.0.0.1:3101`, and everything else to `127.0.0.1:3100`, with the same
   rate limits and headers as `infra/nginx/gazi.conf.template`. Add `proxy_http_version 1.1;`: Supabase's gateway
   (Envoy) answers HTTP/1.0 with "Upgrade Required". Certbot on the host issues the certificate (`certbot --nginx`).
 - Self-hosted Supabase signs HS256 tokens, so the API also needs `secrets/gazi_jwt_secret` (Supabase's

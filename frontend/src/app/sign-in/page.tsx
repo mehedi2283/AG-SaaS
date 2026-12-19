@@ -25,7 +25,7 @@ export default function SignInPage() {
     }
     setBusy(true);
     const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/account`,
+      redirectTo: `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/account`,
     });
     setBusy(false);
     if (resetError) setError(resetError.message);

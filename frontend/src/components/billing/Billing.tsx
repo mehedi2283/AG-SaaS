@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { api, errorMessage, type Billing, type Redirect } from "@/lib/api";
@@ -180,9 +181,9 @@ export function BillingBanner() {
           {" "}They reset on {formatDate(billing.tokens.resets_at)}.
         </span>
         {billing.enabled && can("admin") && (
-          <a className="btn" href="/settings#ai-allowance">
+          <Link className="btn" href="/settings#ai-allowance">
             Add tokens
-          </a>
+          </Link>
         )}
       </div>
     );
