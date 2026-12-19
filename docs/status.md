@@ -147,3 +147,86 @@ the workflow code and must be checked against a real event before the reply pipe
   started with `infra/docker-compose.host.yml` (see the runbook). Sign-up email confirmation is off until SMTP is
   set up; SendGrid key is a placeholder; Stripe is in test mode. The KEK and the OpenAI key were exposed in a chat
   and need rotating (the KEK must be re-wrapped, not just replaced: existing tenant DEKs are wrapped with it).
+
+## Handoff: 2026-12-17 to 2026-12-19 (read this first if you're picking up the work)
+
+**Workflow the owner expects**
+- They are not a developer. Explain in plain language, give exact commands (one per code block), and do the
+  work end to end. They approved "merge and deploy" for this work.
+- Their client is "Abbas bhai" (Husaina Global). Feedback arrives as WhatsApp screenshots, and the owner often
+  asks for a ready-to-send WhatsApp reply to Abbas.
+- Deploy = merge to `main` → GitHub Action "Deploy" SSHes to the VPS and runs `infra/deploy.sh` (pull,
+  apply new migrations from `ops.schema_migrations`, `docker compose up -d --build`, health check).
+  - The SSH step often fails with "Connection timed out". Re-run the failed run:
+    `gh api -X POST repos/mehedi2283/AG-SaaS/actions/runs/<id>/rerun`.
+    The VPS says "System restart required"; a reboot may cure the timeouts.
+  - `deploy.sh` is read by bash while `git pull` rewrites it, so lines added to the script take effect on the
+    NEXT run. Add new steps after the "Pulling main" lines, or expect to re-run once.
+  - Cloud sessions can push branches but not tags (proxy 403). Freeze code on a `claude/...` branch instead.
+- Local tests: `pg_ctlcluster 16 main start` (needed again after every container restart, "Removed stale pid
+  file"), then `GAZI_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres uv run pytest -q`.
+  Baseline on 2026-12-19: 434 passed, ruff + mypy clean.
+- Frontend checks: `npx tsc --noEmit && npm run lint && npm run build`. Browser checks were done with
+  Playwright against `npx next start`, faking `/api/**` routes and putting a fake Supabase session in
+  localStorage (`sb-127-auth-token`).
+
+**Two apps on one domain**
+- `/` is the current app (branch `main`).
+- `/v2` is the previous app, frozen on branch `claude/v2-frozen`. `deploy.sh` checks it out into `infra/.v2`
+  (git-ignored), and compose builds it as `frontend-v2` with `NEXT_PUBLIC_BASE_PATH=/v2` on host port 3101.
+- The host Nginx (`/etc/nginx/sites-enabled/ag-saas`, not in the repo) has a `location /v2` block proxying to
+  127.0.0.1:3101 (added by the owner 2026-12-19). API calls from both apps go to `/api/` → API on 8100.
+- Don't move `claude/v2-frozen` unless the owner wants the old app changed.
+
+**What was built, in order (PRs #27–#38 on mehedi2283/AG-SaaS)**
+1. Streaming: Replies Redraft and client-page Write example / Rewrite (see the notes above).
+2. Client feedback round 3:
+   - every AI draft is kept as a version; a separate editable Final email (saved as `example`) is what gets sent;
+   - numbered "Changes so far";
+   - client signature, stored encrypted on `brief_submissions`; admins copy it onto a sender with
+     `POST /v1/brief-submissions/{id}/signature-to-sender` (via `app.brief_signature`);
+   - banner position top / middle (after the first paragraph, the default) / bottom, on campaigns and client
+     answers, placed by `campaigns/formatting.py`.
+3. Client page (`frontend/src/app/brief/[token]/page.tsx`) is a 7-step survey: supplier → buyers → contact
+   list → instructions → example → final email → sender.
+   - The buyers dropdown labels each buyer with its suppliers, from HubSpot company↔company associations
+     (`HubSpotClient.associated_companies`, `BuyerChoice.supplier_ids`). The live account shows "No supplier
+     linked" until the owner associates buyers with suppliers in HubSpot.
+   - Attachments sit behind a checkbox.
+   - Models are grouped by provider; only OpenAI runs. Google Gemini and Anthropic Claude show as "coming soon";
+     `LlmClient` is OpenAI-only, so adding them means a new client.
+4. Prompts: the owner wants the client's own instructions to drive the writing. Built-in writing rules were
+   removed; only the safety core remains (`_COMMON_NOT`: no sign-off, links, invented facts or placeholders;
+   JSON output). Versions now: `brief_example` v6, `email_step` v5. Guards in `app/llm/guards.py` are unchanged.
+5. Superuser log-in-as (owner decision, see CLAUDE.md rule 1):
+   - Superuser page → workspace → "Log in as workspace", via `POST /v1/admin/tenants/{id}/log-in-as`, which
+     writes `platform_audit` and sets GoTrue `app_metadata.impersonating`.
+   - The token hook gives owner rights plus `"impersonating": true` only to current platform_admins on active
+     workspaces; `app.has_role` re-checks platform_admins on every query.
+   - A "Viewing as" banner with Exit is shown; Exit calls `POST /v1/admin/log-in-as/exit`.
+   - Read-only RLS policies trust the signed token, so a removed superuser keeps read access until the token
+     expires (at most 1 hour).
+6. Look: navy `#16213e` for text and actions, Gazi brand purple `#a234fd` (from the logo) as the accent.
+   - Logo mark: `src/components/GaziLogo.tsx`; favicon: `src/app/icon.svg`.
+   - The token name `--violet` now holds navy so old pages follow; `--accent` is the purple.
+   - The client survey uses its own `.gz-*` styles; the app uses the shared tokens in `globals.css`.
+7. Campaign builder in the style of the old Gazi app (github.com/mehedi2283/gazi, `components/campaigns/CampaignForm.tsx`):
+   - tabs: Basics (channel; stop-on-reply / open / link tracking sent to Instantly; owner company, creator,
+     client email) · Schedule · Sender profile (pick or create a sender inline, offer, per-campaign Calendly, links,
+     banner, reports) · Sequence (waits + launch preview) · Leads (Apollo or CSV, started right after create);
+   - per-campaign Calendly is encrypted (`campaigns.calendly_ciphertext`, admins only; column grants hide it from
+     `authenticated`) and replaces the workspace link in that campaign's replies.
+8. Campaign Example email tab: `POST /v1/campaigns/{id}/example/stream` reuses the client-page writer
+   (`briefs.service._ExampleJob/_open_example/_example_events`, usage `ref_table='campaigns'`). It saves
+   `example_instructions` / `example_email` / `example_versions`, and `email_step` v5 makes every buyer's messages
+   follow them.
+
+**Open items**
+- None of the above was tried against real OpenAI / HubSpot / Instantly in production. Everything was checked
+  with tests and faked browser sessions. The owner was asked to test: an example on the client page and in a
+  campaign, a campaign from the new builder, and log-in-as.
+- HubSpot: buyers need associations to their suppliers for the labels.
+- Per-campaign Calendly: bookings are only counted if that Calendly account also has Gazi's Calendly webhook.
+- Left out on purpose: the old app's sender location/address fields (nothing uses them).
+- Still open from earlier: rotate the exposed KEK/OpenAI key; SendGrid; live Stripe; real end-to-end
+  Instantly/HeyReach runs (see "Before going live").
