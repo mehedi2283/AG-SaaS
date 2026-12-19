@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { BillingBanner, ChoosePlan } from "@/components/billing/Billing";
+import { errorMessage } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 
 const NAV = [
@@ -19,7 +20,7 @@ const ROLE_LABEL = { owner: "Owner", admin: "Admin", member: "Member", viewer: "
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { me, billing, signOut } = useWorkspace();
+  const { me, billing, signOut, exitLogInAs, toast } = useWorkspace();
   // A workspace that has never subscribed sees the plan (with the free trial) instead of the app.
   // The superuser dashboard is about every workspace, and Account is about the person, so neither is gated
   // by this workspace's plan.
@@ -62,6 +63,21 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </nav>
       <main className="main">
+        {me.logged_in_as && (
+          <div className="viewing-as" role="status">
+            <span>
+              Viewing as <strong>{me.logged_in_as}</strong>. You have owner rights here, and everything you change is
+              recorded under your name.
+            </span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void exitLogInAs().catch((e: unknown) => toast(errorMessage(e), "error"))}
+            >
+              Exit
+            </button>
+          </div>
+        )}
         {!onAdmin && <BillingBanner />}
         {needsPlan ? <ChoosePlan /> : children}
       </main>

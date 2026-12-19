@@ -103,9 +103,10 @@ def as_user(
     tenant_id: uuid.UUID | None,
     *,
     setup: list[str] | None = None,
+    extra: dict[str, object] | None = None,
 ) -> Iterator[psycopg.Connection]:
     """Run as the API does: role `authenticated` with claims from a verified JWT."""
-    claims: dict[str, object] = {"role": "authenticated", "aud": "authenticated"}
+    claims: dict[str, object] = {"role": "authenticated", "aud": "authenticated", **(extra or {})}
     if user_id is not None:
         claims["sub"] = str(user_id)
     if tenant_id is not None:

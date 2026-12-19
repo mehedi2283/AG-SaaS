@@ -43,8 +43,12 @@ preferences), then `docs/architecture.md`. Update `docs/status.md` at the end of
    - The tenant comes ONLY from the verified JWT claim `tenant_id` (injected by `app.custom_access_token_hook`).
    - Never accept tenant_id in a request body, query, path or header. Use `Depends(current_tenant)`.
      Sole exception: `/v1/admin/*` (superusers) names a TARGET workspace in the path. Those routes only call
-     the `app.admin_*` SECURITY DEFINER functions, which check `platform_admins` themselves. Superusers see
-     the account overview only, never tenant content; nobody is made superuser from the app (SQL only).
+     the `app.admin_*` SECURITY DEFINER functions, which check `platform_admins` themselves. Nobody is made
+     superuser from the app (SQL only).
+   - Superuser log-in-as (owner decision 2026-12-19): a superuser may act inside an active workspace with owner
+     rights. Only via `/v1/admin/tenants/{id}/log-in-as` (writes platform_audit, then sets app_metadata through
+     GoTrue); the token hook adds `"impersonating": true` only while the user is in `platform_admins`, and
+     `app.has_role()` re-checks that on every query. The app shows a "Viewing as" banner with Exit throughout.
    - API DB work runs as role `authenticated` with `request.jwt.claims` set per transaction. Never use
      the service role for tenant data.
    - Workers run as `gazi_worker` (no BYPASSRLS) with `app.tenant_id` set by `@tenant_job`.

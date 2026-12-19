@@ -29,6 +29,7 @@ class Me(BaseModel):
     active_role: Role | None
     workspaces: list[Membership]
     is_platform_admin: bool = False
+    logged_in_as: str | None = None  # the workspace's name while a superuser is logged in as it
 
 
 class ActiveTenantRequest(BaseModel):

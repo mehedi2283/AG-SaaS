@@ -60,12 +60,16 @@ class FakeQueue:
 class FakeAuthAdmin:
     calls: list[tuple[UUID, UUID]] = field(default_factory=list)
     logins: list[tuple[UUID, bool]] = field(default_factory=list)
+    log_ins: list[tuple[UUID, UUID | None]] = field(default_factory=list)
 
     async def set_active_tenant(self, user_id: UUID, tenant_id: UUID) -> None:
         self.calls.append((user_id, tenant_id))
 
     async def set_login_enabled(self, user_id: UUID, enabled: bool) -> None:
         self.logins.append((user_id, enabled))
+
+    async def set_log_in_as(self, user_id: UUID, tenant_id: UUID | None) -> None:
+        self.log_ins.append((user_id, tenant_id))
 
 
 @pytest.fixture(scope="session")
@@ -134,6 +138,7 @@ def token(
     *,
     expires_in: int = 300,
     secret: str = JWT_SECRET,
+    extra: dict[str, Any] | None = None,
 ) -> str:
     claims: dict[str, Any] = {
         "sub": str(user_id),
@@ -144,7 +149,7 @@ def token(
     }
     if tenant_id is not None:
         claims |= {"tenant_id": str(tenant_id), "tenant_role": role}
-    return jwt.encode(claims, secret, algorithm="HS256")
+    return jwt.encode(claims | (extra or {}), secret, algorithm="HS256")
 
 
 def auth(user_id: UUID, tenant_id: UUID | None = None, role: str | None = None, **kw: Any) -> dict[str, str]:

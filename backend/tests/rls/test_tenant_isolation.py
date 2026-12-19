@@ -330,6 +330,40 @@ def test_hook_strips_forged_claims_for_outsider(conn: psycopg.Connection, seed: 
     assert "tenant_id" not in claims and "tenant_role" not in claims
 
 
+def test_hook_lets_a_superuser_log_in_as_a_workspace(conn: psycopg.Connection, seed: Seed) -> None:
+    log_in_as = {"active_tenant_id": str(seed.a.id), "impersonating": "true"}
+    conn.execute("insert into public.platform_admins (user_id) values (%s)", [seed.outsider])
+    try:
+        claims = _hook(conn, seed.outsider, None, {"app_metadata": {**log_in_as, "impersonating": True}})
+        assert claims["tenant_id"] == str(seed.a.id) and claims["tenant_role"] == "owner"
+        assert claims["impersonating"] is True
+        # Only while impersonating is set: otherwise a superuser has no workspace they don't belong to.
+        assert "tenant_id" not in _hook(conn, seed.outsider, str(seed.a.id))
+    finally:
+        conn.execute("delete from public.platform_admins where user_id = %s", [seed.outsider])
+    # Not a superuser (any more): the flag does nothing, and a forged top-level claim is stripped.
+    claims = _hook(
+        conn, seed.outsider, None, {"app_metadata": {**log_in_as, "impersonating": True}, "impersonating": True}
+    )
+    assert "tenant_id" not in claims and "impersonating" not in claims
+    claims = _hook(conn, seed.b.users["member"], None, {"app_metadata": {**log_in_as, "impersonating": True}})
+    assert claims["tenant_id"] == str(seed.b.id) and "impersonating" not in claims
+
+
+def test_has_role_honours_log_in_as_only_for_current_superusers(conn: psycopg.Connection, seed: Seed) -> None:
+    flag = {"impersonating": True}
+    add = f"insert into public.platform_admins (user_id) values ('{seed.outsider}')"
+    with as_user(conn, seed.outsider, seed.a.id, setup=[add], extra=flag) as c:
+        assert scalar(c, "select app.has_role('owner')") is True
+        assert scalar(c, "select count(*) from public.tenants") == 1
+    with as_user(conn, seed.outsider, seed.a.id, extra=flag) as c:  # no longer a superuser
+        assert scalar(c, "select app.has_role('viewer')") is False
+    with as_user(conn, seed.outsider, seed.a.id, setup=[add]) as c:  # superuser, but not logged in as it
+        assert scalar(c, "select app.has_role('viewer')") is False
+    with as_user(conn, seed.a.users["viewer"], seed.a.id, extra=flag) as c:  # members keep their own role
+        assert scalar(c, "select app.has_role('admin')") is False
+
+
 def test_hook_not_executable_by_clients(conn: psycopg.Connection, seed: Seed) -> None:
     with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
         with pytest.raises(errors.InsufficientPrivilege):
