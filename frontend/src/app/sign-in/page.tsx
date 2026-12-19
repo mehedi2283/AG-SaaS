@@ -67,8 +67,8 @@ export default function SignInPage() {
   return (
     <main className="auth">
       <section className="auth-form">
-        <div className="wordmark" style={{ padding: 0 }}>
-          Gazi
+        <div className="wordmark" style={{ padding: 0 }} aria-label="Gazi AI">
+          Gazi<sup aria-hidden="true">AI</sup>
         </div>
         <h1 className="title" style={{ marginTop: 56 }}>
           {isSignIn ? "Sign in" : "Create your account"}
