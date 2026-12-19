@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
@@ -11,12 +12,15 @@ import asyncpg
 from app.core.auth import ROLE_RANK, TenantContext
 from app.core.config import Settings
 from app.core.crypto import Crypto, aad
-from app.core.errors import Conflict, Forbidden, NotFound, Unprocessable
+from app.core.errors import Conflict, Forbidden, NotFound, ServiceUnavailable, Unprocessable
+from app.db.tenant_tx import as_worker
 from app.domain.audit.repo import record
 from app.domain.billing.service import ensure_access
+from app.domain.briefs.service import _example_events, _ExampleJob, _open_example
 from app.domain.campaigns import repo
 from app.domain.campaigns.schemas import (
     CampaignCounts,
+    CampaignExampleIn,
     CampaignIn,
     CampaignOut,
     CampaignUpdate,
@@ -24,7 +28,11 @@ from app.domain.campaigns.schemas import (
     StepOut,
     StepsIn,
 )
+from app.domain.generation.jobs import lead_context
 from app.domain.integrations.schemas import CalendlyConfig
+from app.domain.tenants.service import resolve_ai_settings
+from app.llm.client import LlmClient
+from app.llm.prompts import ensure_prompt
 from app.queue import QUEUE_SYNC, JobQueue
 
 # The angles the n8n workflows used (docs/status.md), as the starting sequence for a new campaign.
@@ -58,6 +66,9 @@ EDITABLE_AFTER_LAUNCH = {
     "owner_name",
     "client_email",
     "calendly",  # used for replies, which Gazi still sends itself
+    "example_instructions",
+    "example_email",
+    "example_versions",
 }
 
 
@@ -282,3 +293,67 @@ async def request_running(
     await record(
         conn, ctx, "campaign.resumed" if running else "campaign.paused", target_table="campaigns", target_id=campaign_id
     )
+
+
+async def example_stream(
+    conn: asyncpg.Connection,
+    ctx: TenantContext,
+    pool: asyncpg.Pool,
+    llm: LlmClient | None,
+    settings: Settings,
+    campaign_id: UUID,
+    body: CampaignExampleIn,
+) -> AsyncIterator[str]:
+    """The campaign's example email, typed out live: the same writer, guards and events as the client page, written
+    from the campaign's offer and sender for one of its buyers (or a typical one)."""
+    if llm is None:
+        raise ServiceUnavailable("Gazi's AI isn't available right now.", code="llm_unavailable")
+    campaign = await get_campaign(conn, campaign_id)  # RLS: another workspace's campaign is a 404
+    lead = None
+    if body.lead_id:
+        lead = await conn.fetchrow(
+            "select * from public.leads where id = $1 and campaign_id = $2", body.lead_id, campaign_id
+        )
+        if lead is None:
+            raise NotFound("That buyer isn't in this campaign.", code="lead_not_found")
+    sender = await conn.fetchrow(
+        "select display_name, title, company from public.sender_identities where id = $1", campaign.sender_identity_id
+    )
+    async with as_worker(pool, ctx.tenant_id) as wconn:
+        ai = resolve_ai_settings(await wconn.fetchval("select settings from public.tenants") or {}, settings)
+        prompt = await ensure_prompt(wconn, "brief_example", ai.writing_model)
+    model = body.model or ai.writing_model
+    if model not in settings.allowed_models:
+        raise Unprocessable("Choose one of the offered models.", code="model_not_allowed")
+    supplier = "\n".join(
+        line
+        for line in (
+            f"Company: {(sender and sender['company']) or campaign.owner_company or 'not given'}",
+            f"Sender: {sender['display_name']}, {sender['title'] or ''}".rstrip(", ") if sender else "",
+            f"What they sell: {campaign.offer_summary or 'not given'}",
+            f"Details and proof: {campaign.offer_details or 'not given'}",
+        )
+        if line
+    )
+    if lead is not None:
+        buyer = "\n".join(f"{k.removeprefix('lead_')}: {v}" for k, v in lead_context(lead).items() if v)
+    else:
+        buyer = 'No specific buyer: greet with "Hello," and write it so it fits any buyer this campaign targets.'
+    user = prompt.render(
+        {
+            "instructions": body.prompt.strip(),
+            "supplier": supplier,
+            "buyer": buyer,
+            "attachments": "none",
+            "revision": (
+                f"Here is the current draft:\n---\n{body.previous.strip()}\n---\nRewrite it with these changes, and"
+                f" keep everything else that works: {body.changes.strip()}"
+                if body.previous and body.changes
+                else "none: write a new email"
+            ),
+            "research": "yes: search the web as described above" if body.research else "no: use only what is given",
+        }
+    )
+    job = _ExampleJob(campaign_id, ctx.tenant_id, model, prompt, user, body.research, [], ref_table="campaigns")
+    first = await _open_example(llm, pool, job, [])
+    return _example_events(llm, pool, job, first)

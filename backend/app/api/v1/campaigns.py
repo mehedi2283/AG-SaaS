@@ -4,13 +4,16 @@ from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, Depends, Response, status
+from fastapi.responses import StreamingResponse
 
-from app.api.deps import get_crypto, get_queue, tenant_db
+from app.api.deps import get_crypto, get_pool, get_queue, tenant_db
+from app.api.public import get_llm
 from app.core.auth import TenantContext, current_tenant, require_role
 from app.core.config import Settings, app_settings
 from app.core.crypto import Crypto
 from app.domain.campaigns import service
-from app.domain.campaigns.schemas import CampaignIn, CampaignOut, CampaignUpdate, StepOut, StepsIn
+from app.domain.campaigns.schemas import CampaignExampleIn, CampaignIn, CampaignOut, CampaignUpdate, StepOut, StepsIn
+from app.llm.client import LlmClient
 from app.queue import JobQueue
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
@@ -110,3 +113,21 @@ async def resume(
 ) -> Response:
     await service.request_running(conn, ctx, queue, campaign_id, running=True)
     return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+@router.post("/{campaign_id}/example/stream")
+async def example_stream(
+    campaign_id: UUID,
+    body: CampaignExampleIn,
+    ctx: TenantContext = Depends(require_role("member")),
+    conn: asyncpg.Connection = Depends(tenant_db),
+    pool: asyncpg.Pool = Depends(get_pool),
+    llm: LlmClient | None = Depends(get_llm),
+    settings: Settings = Depends(app_settings),
+) -> StreamingResponse:
+    """Write / rewrite the campaign's example email, typed out live (Server-Sent Events, same events as the client
+    page). Errors (402 quota, 429, 404) come back before the stream starts."""
+    events = await service.example_stream(conn, ctx, pool, llm, settings, campaign_id, body)
+    return StreamingResponse(
+        events, media_type="text/event-stream", headers={"cache-control": "no-cache", "x-accel-buffering": "no"}
+    )

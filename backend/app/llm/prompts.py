@@ -96,7 +96,7 @@ Buyer (the company being emailed):
 {{buyer}}""",
     },
     "email_step": {
-        "version": 4,
+        "version": 5,
         "temperature": 0.7,
         "system": f"""You write one step of a cold email sequence from a B2B exporter to a buyer.
 Match the step's angle exactly. Later steps must not repeat earlier ones.
@@ -119,7 +119,14 @@ Buyer details: {{lead_details}}
 This is step {{step}} of {{steps}}. Angle for this step: {{angle}}
 
 Earlier steps already sent (do not repeat them):
-{{previous}}""",
+{{previous}}
+
+The client's instructions for every message (follow them):
+{{instructions}}
+
+The client's approved example of the first email. Match its tone, length and structure in every step; write about
+this buyer with their own details, and never copy facts from it that don't fit them:
+{{style_example}}""",
     },
     "linkedin_step": {
         "version": 2,

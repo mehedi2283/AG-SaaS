@@ -104,6 +104,13 @@ async def test_generation_writes_each_step_and_regenerates_on_a_guard_hit(
     superuser: psycopg.Connection,
 ) -> None:
     tenant_id, headers, campaign = await setup_campaign(lapi, seed)
+    # The final email chosen in the campaign's Example tab guides every message.
+    r = await lapi.client.patch(
+        f"/v1/campaigns/{campaign['id']}",
+        json={"example_email": "Subject: STYLE-MARKER\n\nHi there", "example_instructions": "Warm, under 90 words."},
+        headers=headers,
+    )
+    assert r.status_code == 200 and r.json()["example_email"].startswith("Subject: STYLE-MARKER")
     r = await lapi.client.post(f"/v1/campaigns/{campaign['id']}/generate", headers=headers)
     assert r.status_code == 202, r.text
     assert r.json() == {"queued_leads": 2}
@@ -137,8 +144,12 @@ async def test_generation_writes_each_step_and_regenerates_on_a_guard_hit(
         "select step, status, body, prompt_version, model, attempt from public.lead_messages where lead_id = %s order by step",
         [lead_id],
     ).fetchall()
-    assert [(m[0], m[1], m[3], m[4]) for m in messages] == [(1, "ok", 4, "gpt-5.5"), (2, "ok", 4, "gpt-5.5")]
+    assert [(m[0], m[1], m[3], m[4]) for m in messages] == [(1, "ok", 5, "gpt-5.5"), (2, "ok", 5, "gpt-5.5")]
     assert "Buyer details: Seniority: Head" in seen[0]["messages"][-1]["content"]  # the CSV's extra column
+    assert (
+        "STYLE-MARKER" in seen[0]["messages"][-1]["content"]
+        and "Warm, under 90 words." in seen[0]["messages"][-1]["content"]
+    )
     assert "https://" not in messages[1][2] and messages[1][5] == 2
     assert superuser.execute("select status from public.leads where id = %s", [lead_id]).fetchone() == ("ready",)
     usage = superuser.execute(
@@ -226,8 +237,8 @@ async def test_an_older_builtin_prompt_is_replaced_by_the_new_version(
         " order by version",
         [tenant_id],
     ).fetchall()
-    assert rows == [(1, False), (4, True)]
+    assert rows == [(1, False), (5, True)]
     versions = superuser.execute(
         "select distinct prompt_version from public.lead_messages where lead_id = %s", [lead_id]
     )
-    assert versions.fetchall() == [(4,)]
+    assert versions.fetchall() == [(5,)]

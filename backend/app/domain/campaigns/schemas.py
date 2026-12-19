@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import available_timezones
 
@@ -86,6 +86,9 @@ class CampaignUpdate(_Schedule):
     owner_name: str | None = Field(default=None, max_length=200)
     client_email: Email | None = None
     calendly: CalendlyConfig | None = None  # null removes this campaign's Calendly (the workspace one applies)
+    example_instructions: str | None = Field(default=None, max_length=4000)
+    example_email: str | None = Field(default=None, max_length=10000)  # the final email: guides every message
+    example_versions: list[Annotated[str, Field(max_length=10000)]] | None = Field(default=None, max_length=30)
 
 
 class CampaignCounts(BaseModel):
@@ -128,9 +131,24 @@ class CampaignOut(BaseModel):
     owner_name: str | None
     client_email: str | None
     calendly_last4: str | None  # masked: the token itself is never returned
+    example_instructions: str | None
+    example_email: str | None
+    example_versions: list[str]
     counts: CampaignCounts
     created_at: datetime
     updated_at: datetime
+
+
+class CampaignExampleIn(BaseModel):
+    """Write (or rewrite) the campaign's example email, typed out live."""
+
+    model_config = ConfigDict(extra="forbid")
+    prompt: str = Field(min_length=1, max_length=4000)
+    lead_id: UUID | None = None  # write it for this buyer; none: a typical buyer of the campaign
+    research: bool = False
+    model: str | None = Field(default=None, max_length=100)
+    previous: str | None = Field(default=None, max_length=10000)
+    changes: str | None = Field(default=None, max_length=2000)
 
 
 class StepIn(BaseModel):

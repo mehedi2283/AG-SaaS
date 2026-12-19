@@ -287,3 +287,38 @@ async def test_banner_link_must_be_https(lapi: LeadsHarness, seed: Seed) -> None
     assert r.status_code == 422
     campaign = await new_campaign(lapi, headers, banner_url="https://app.example.com/api/public/files/t")
     assert campaign["banner_url"] == "https://app.example.com/api/public/files/t"
+
+
+async def test_campaign_example_types_out_live_from_the_offer(
+    lapi: LeadsHarness, seed: Seed, settings: Settings, crypto: Crypto, superuser: psycopg.Connection
+) -> None:
+    from tests.api.test_briefs_stream import GOOD, events, openai, use_llm
+
+    tenant_id, headers = await workspace(lapi, seed)
+    campaign = await new_campaign(lapi, headers, offer_summary="Certified organic turmeric", owner_company="Foodea")
+    sent: list[tuple[str, dict[str, Any]]] = []
+    use_llm(lapi, settings, crypto, openai([GOOD], sent))  # type: ignore[arg-type]
+    path = f"/v1/campaigns/{campaign['id']}/example/stream"
+    r = await lapi.client.post(path, json={"prompt": "Short and warm."}, headers=headers)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream"), r.text
+    got = events(r.text)
+    assert got[-1]["type"] == "done" and got[-1]["body"] == GOOD["body"]
+    user = sent[0][1]["messages"][-1]["content"]
+    assert "Certified organic turmeric" in user and "Short and warm." in user and "No specific buyer" in user
+    usage = superuser.execute(
+        "select ref_table, ref_id from public.usage_logs where tenant_id = %s", [tenant_id]
+    ).fetchall()
+    assert usage == [("campaigns", UUID(campaign["id"]))]
+
+    versions = ["Subject: A\n\nHello", "Subject: B\n\nHello again"]
+    r = await lapi.client.patch(
+        f"/v1/campaigns/{campaign['id']}",
+        json={"example_versions": versions, "example_email": versions[1], "example_instructions": "Short and warm."},
+        headers=headers,
+    )
+    assert r.status_code == 200 and r.json()["example_versions"] == versions
+
+    viewer = auth(seed.a.users["viewer"], seed.a.id, "viewer")
+    assert (await lapi.client.post(path, json={"prompt": "x"}, headers=viewer)).status_code == 403
+    other = auth(seed.a.users["owner"], seed.a.id, "owner")  # another workspace: no such campaign
+    assert (await lapi.client.post(path, json={"prompt": "x"}, headers=other)).status_code == 404
