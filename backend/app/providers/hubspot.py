@@ -54,6 +54,25 @@ class HubSpotClient:
         rows = (data or {}).get("results") or []
         return {str(r.get("recordId") if isinstance(r, dict) else r) for r in rows}
 
+    async def associated_companies(self, company_ids: list[str]) -> dict[str, set[str]]:
+        """Company -> the companies it is associated with (how this account links a buyer to its supplier)."""
+        if not company_ids:
+            return {}
+        data = await request(
+            self._http,
+            "hubspot",
+            "POST",
+            f"{BASE}/crm/v4/associations/companies/companies/batch/read",
+            headers=self._headers,
+            json={"inputs": [{"id": cid} for cid in company_ids[:1000]]},
+        )
+        links: dict[str, set[str]] = {}
+        for row in (data or {}).get("results") or []:
+            if isinstance(row, dict):
+                to = {str(t.get("toObjectId")) for t in row.get("to") or [] if isinstance(t, dict)}
+                links[str((row.get("from") or {}).get("id"))] = to
+        return links
+
     async def _lists(self, object_type_id: str, limit: int) -> list[dict[str, str]]:
         data = await request(
             self._http,

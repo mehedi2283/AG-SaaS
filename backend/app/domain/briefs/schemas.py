@@ -37,12 +37,16 @@ class Choice(BaseModel):
     name: str
 
 
+class BuyerChoice(Choice):
+    supplier_ids: list[str] = []  # the suppliers this buyer is associated with in HubSpot (labels on the page)
+
+
 class BriefOptions(BaseModel):
     workspace: str
     hubspot_connected: bool
     companies: list[Choice]
     suppliers: list[Choice]  # companies in a HubSpot company list named "...supplier..." (else all companies)
-    buyers: list[Choice]  # companies in a HubSpot company list named "...buyer..." (else all companies)
+    buyers: list[BuyerChoice]  # companies in a HubSpot company list named "...buyer..." (else all companies)
     lead_lists: list[Choice]
     instantly_accounts: list[str]  # active sending mailboxes; empty when Instantly isn't connected
     gmail_accounts: list[str]  # none until Gmail sign-in exists
