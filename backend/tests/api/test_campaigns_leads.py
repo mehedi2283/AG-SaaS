@@ -137,6 +137,45 @@ async def test_campaign_gets_default_sequence_and_sender(lapi: LeadsHarness, see
     assert r.status_code == 422
 
 
+async def test_campaign_builder_fields_and_its_own_calendly(lapi: LeadsHarness, seed: Seed) -> None:
+    from app.db.tenant_tx import as_worker
+    from app.domain.replies.jobs import campaign_calendly_url
+
+    tenant_id, headers = await workspace(lapi, seed)
+    calendly = {"booking_url": "https://calendly.com/client/intro", "api_token": "cal_secret_9876"}
+    campaign = await new_campaign(
+        lapi,
+        headers,
+        stop_on_reply=False,
+        open_tracking=True,
+        owner_company="Foodea",
+        owner_name="Abbas",
+        client_email="ops@foodea.example",
+        calendly=calendly,
+    )
+    assert (campaign["stop_on_reply"], campaign["open_tracking"], campaign["link_tracking"]) == (False, True, False)
+    assert campaign["owner_company"] == "Foodea" and campaign["client_email"] == "ops@foodea.example"
+    assert campaign["calendly_last4"] == "9876" and "cal_secret" not in str(campaign)
+    async with as_worker(lapi.pool, tenant_id) as conn:
+        assert (
+            await campaign_calendly_url(conn, lapi.crypto, tenant_id, UUID(campaign["id"])) == calendly["booking_url"]
+        )
+
+    r = await lapi.client.patch(f"/v1/campaigns/{campaign['id']}", json={"calendly": None}, headers=headers)
+    assert r.status_code == 200 and r.json()["calendly_last4"] is None
+    async with as_worker(lapi.pool, tenant_id) as conn:  # the workspace Calendly applies again
+        assert await campaign_calendly_url(conn, lapi.crypto, tenant_id, UUID(campaign["id"])) is None
+
+    # Members create campaigns, but only admins hold the workspace key that encrypts a Calendly token.
+    member = auth(seed.a.users["member"], seed.a.id, "member")
+    r = await lapi.client.post(
+        "/v1/campaigns", json={"name": "x", "channel": "email", "calendly": calendly}, headers=member
+    )
+    assert r.status_code == 403
+    names = [c["name"] for c in (await lapi.client.get("/v1/campaigns", headers=member)).json()]
+    assert "x" not in names  # nothing half-created
+
+
 async def test_viewers_cannot_create_campaigns(lapi: LeadsHarness, seed: Seed) -> None:
     r = await lapi.client.post(
         "/v1/campaigns",

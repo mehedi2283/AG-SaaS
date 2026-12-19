@@ -11,6 +11,7 @@ shouldn't get an automatic answer, the draft waits for a person (rule 6).
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -20,10 +21,11 @@ import structlog
 from arq import Retry
 
 from app.core.config import Settings
-from app.core.crypto import Crypto
+from app.core.crypto import Crypto, Sealed
 from app.db.tenant_tx import as_worker
 from app.domain.bookings.service import apply_booking
 from app.domain.campaigns.formatting import email_body
+from app.domain.campaigns.service import calendly_aad
 from app.domain.generation.jobs import lead_context
 from app.domain.integrations.secrets import provider_config, sender_signature
 from app.domain.replies.parse import Inbound, normalize_profile, parse_heyreach, parse_instantly
@@ -337,6 +339,25 @@ def booking_link(base: str, campaign_id: UUID | None) -> str:
     return f"{base}{'&' if '?' in base else '?'}utm_campaign={campaign_id}"
 
 
+async def campaign_calendly_url(
+    conn: asyncpg.Connection, crypto: Crypto, tenant_id: UUID, campaign_id: UUID | None
+) -> str | None:
+    """The campaign's own Calendly link, when it has one (it replaces the workspace link for its replies)."""
+    if campaign_id is None:
+        return None
+    row = await conn.fetchrow(
+        "select c.calendly_ciphertext, c.calendly_nonce, t.wrapped_dek from public.campaigns c"
+        " join public.tenants t on t.id = c.tenant_id where c.id = $1 and c.calendly_ciphertext is not null",
+        campaign_id,
+    )
+    if row is None:
+        return None
+    sealed = Sealed(row["calendly_ciphertext"], row["calendly_nonce"])
+    plain = crypto.decrypt(row["wrapped_dek"], sealed, calendly_aad(tenant_id, campaign_id))
+    url: str | None = json.loads(plain).get("booking_url")
+    return url
+
+
 @tenant_job
 async def send_reply(ctx: dict[str, Any], tenant_id: UUID, reply_id: str) -> dict[str, Any]:
     pool: asyncpg.Pool = ctx["pool"]
@@ -352,12 +373,14 @@ async def send_reply(ctx: dict[str, Any], tenant_id: UUID, reply_id: str) -> dic
         links: list[str] = []
         if reply["intent"] in LINK_INTENTS:  # rule 6: links only here, and only added by code
             if reply["intent"] == "interested":
-                try:
-                    calendly = await provider_config(conn, crypto, tenant_id, "calendly")
-                    if calendly.get("booking_url"):
-                        links.append(booking_link(str(calendly["booking_url"]), reply["campaign_id"]))
-                except JobFailed:
-                    pass  # no Calendly connected: send without a booking link
+                url = await campaign_calendly_url(conn, crypto, tenant_id, reply["campaign_id"])
+                if url is None:
+                    try:
+                        url = (await provider_config(conn, crypto, tenant_id, "calendly")).get("booking_url")
+                    except JobFailed:
+                        pass  # no Calendly connected: send without a booking link
+                if url:
+                    links.append(booking_link(str(url), reply["campaign_id"]))
             if reply["attachment_url"]:
                 links.append(str(reply["attachment_url"]))
         provider = "instantly" if reply["channel"] == "email" else "heyreach"

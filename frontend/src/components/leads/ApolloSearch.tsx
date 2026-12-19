@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { api, errorMessage, type LeadImport } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 
-const SIZES = [
+export const SIZES = [
   { value: "1,10", label: "1–10" },
   { value: "11,50", label: "11–50" },
   { value: "51,200", label: "51–200" },
@@ -15,7 +15,7 @@ const SIZES = [
   { value: "5001,1000000", label: "5,000+" },
 ];
 
-const list = (text: string) =>
+export const list = (text: string) =>
   text
     .split(",")
     .map((s) => s.trim())

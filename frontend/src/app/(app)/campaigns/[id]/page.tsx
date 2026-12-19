@@ -117,7 +117,7 @@ export default function CampaignPage() {
       {tab === "sequence" && <StepsEditor campaign={campaign} />}
       {tab === "reports" && <Reports campaignId={campaign.id} recipients={campaign.report_emails} />}
       {tab === "settings" && (
-        <div style={{ maxWidth: 640 }}>
+        <div style={{ maxWidth: 880 }}>
           <CampaignForm
             initial={campaign}
             submitLabel="Save changes"

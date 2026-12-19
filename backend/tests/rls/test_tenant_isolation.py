@@ -992,6 +992,15 @@ def test_only_banners_are_public_and_only_through_the_function(conn: psycopg.Con
             )
 
 
+def test_people_cannot_read_a_campaigns_calendly_ciphertext(conn: psycopg.Connection, seed: Seed) -> None:
+    with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
+        assert scalar(c, "select count(calendly_last4) >= 0 from public.campaigns") is True
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute("select calendly_ciphertext from public.campaigns")
+    with as_worker(conn, seed.a.id) as c:  # the reply job decrypts the link
+        c.execute("select calendly_ciphertext, calendly_nonce from public.campaigns")
+
+
 def test_people_cannot_read_the_client_signature_columns(conn: psycopg.Connection, seed: Seed) -> None:
     with as_user(conn, seed.a.users["owner"], seed.a.id) as c:
         assert scalar(c, "select count(*) from public.brief_submissions") == 1  # the answers themselves: fine

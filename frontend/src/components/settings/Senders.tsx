@@ -114,7 +114,7 @@ export function Senders() {
   );
 }
 
-function SenderForm({ sender, onDone }: { sender?: Sender; onDone: (message: string | null) => Promise<void> }) {
+export function SenderForm({ sender, onDone }: { sender?: Sender; onDone: (message: string | null) => Promise<void> }) {
   const [draft, setDraft] = useState<Draft>(
     sender
       ? {

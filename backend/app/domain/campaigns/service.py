@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 
-from app.core.auth import TenantContext
+from app.core.auth import ROLE_RANK, TenantContext
 from app.core.config import Settings
+from app.core.crypto import Crypto, aad
 from app.core.errors import Conflict, Forbidden, NotFound, Unprocessable
 from app.domain.audit.repo import record
 from app.domain.billing.service import ensure_access
@@ -22,6 +24,7 @@ from app.domain.campaigns.schemas import (
     StepOut,
     StepsIn,
 )
+from app.domain.integrations.schemas import CalendlyConfig
 from app.queue import QUEUE_SYNC, JobQueue
 
 # The angles the n8n workflows used (docs/status.md), as the starting sequence for a new campaign.
@@ -51,7 +54,43 @@ EDITABLE_AFTER_LAUNCH = {
     "banner_position",
     "offer_summary",
     "offer_details",
+    "owner_company",
+    "owner_name",
+    "client_email",
+    "calendly",  # used for replies, which Gazi still sends itself
 }
+
+
+def calendly_aad(tenant_id: UUID, campaign_id: UUID) -> bytes:
+    return aad(tenant_id, f"campaign_calendly:{campaign_id}")
+
+
+async def _save_calendly(
+    conn: asyncpg.Connection, ctx: TenantContext, crypto: Crypto, campaign_id: UUID, config: CalendlyConfig | None
+) -> None:
+    """This campaign's own Calendly link + token, envelope-encrypted with the workspace key (admins only)."""
+    if ROLE_RANK[ctx.role] < ROLE_RANK["admin"]:
+        raise Forbidden("Only admins can set a campaign's Calendly.", code="insufficient_role")
+    if config is None:
+        await conn.execute(
+            "update public.campaigns set calendly_ciphertext = null, calendly_nonce = null, calendly_last4 = null"
+            " where id = $1",
+            campaign_id,
+        )
+        return
+    dek = await conn.fetchval("select wrapped_dek from app.current_tenant_dek()")
+    if dek is None:
+        raise Forbidden("Only admins can set a campaign's Calendly.", code="insufficient_role")
+    token = config.api_token.get_secret_value()
+    plain = json.dumps({"booking_url": str(config.booking_url), "api_token": token}).encode()
+    sealed = crypto.encrypt(dek, plain, calendly_aad(ctx.tenant_id, campaign_id))
+    await conn.execute(
+        "update public.campaigns set calendly_ciphertext = $2, calendly_nonce = $3, calendly_last4 = $4 where id = $1",
+        campaign_id,
+        sealed.ciphertext,
+        sealed.nonce,
+        token[-4:],
+    )
 
 
 def default_steps(channel: Channel, count: int) -> list[tuple[int, int, str]]:
@@ -90,8 +129,10 @@ async def get_campaign(conn: asyncpg.Connection, campaign_id: UUID) -> CampaignO
     return _out(row)
 
 
-async def create_campaign(conn: asyncpg.Connection, ctx: TenantContext, body: CampaignIn) -> CampaignOut:
-    values = _plain(body.model_dump(exclude={"sequence_count"}))
+async def create_campaign(
+    conn: asyncpg.Connection, ctx: TenantContext, crypto: Crypto, body: CampaignIn
+) -> CampaignOut:
+    values = _plain(body.model_dump(exclude={"sequence_count", "calendly"}))
     if values["sender_identity_id"] is None:
         values["sender_identity_id"] = await conn.fetchval(
             "select id from public.sender_identities where is_default limit 1"
@@ -100,6 +141,8 @@ async def create_campaign(conn: asyncpg.Connection, ctx: TenantContext, body: Ca
     async with conn.transaction():
         campaign_id = await repo.insert_campaign(conn, values)
         await repo.replace_steps(conn, campaign_id, default_steps(body.channel, body.sequence_count))
+        if body.calendly is not None:
+            await _save_calendly(conn, ctx, crypto, campaign_id, body.calendly)
     await record(
         conn,
         ctx,
@@ -112,10 +155,12 @@ async def create_campaign(conn: asyncpg.Connection, ctx: TenantContext, body: Ca
 
 
 async def update_campaign(
-    conn: asyncpg.Connection, ctx: TenantContext, campaign_id: UUID, body: CampaignUpdate
+    conn: asyncpg.Connection, ctx: TenantContext, crypto: Crypto, campaign_id: UUID, body: CampaignUpdate
 ) -> CampaignOut:
     current = await get_campaign(conn, campaign_id)
     changes = _plain(body.model_dump(exclude_unset=True))
+    calendly_changed = "calendly" in changes
+    changes.pop("calendly", None)
     if current.launch_status != "not_launched" and set(changes) - EDITABLE_AFTER_LAUNCH:
         raise Conflict(
             "This campaign is already launched; its schedule and sender live in Instantly/HeyReach now.",
@@ -126,13 +171,15 @@ async def update_campaign(
         raise Unprocessable("The sending window must start before it ends.", code="bad_send_window")
     if changes and not await repo.update_campaign(conn, campaign_id, changes):
         raise Forbidden("You need the member role or higher to change campaigns.", code="insufficient_role")
+    if calendly_changed:
+        await _save_calendly(conn, ctx, crypto, campaign_id, body.calendly)
     await record(
         conn,
         ctx,
         "campaign.updated",
         target_table="campaigns",
         target_id=campaign_id,
-        diff={"fields": sorted(changes)},
+        diff={"fields": sorted(changes) + (["calendly"] if calendly_changed else [])},
     )
     return await get_campaign(conn, campaign_id)
 

@@ -7,6 +7,7 @@ from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from app.domain.integrations.schemas import CalendlyConfig
 from app.domain.senders.schemas import Email
 
 Channel = Literal["email", "linkedin"]
@@ -48,6 +49,13 @@ class CampaignIn(_Schedule):
     daily_limit: int = Field(default=50, ge=1, le=1000)
     sender_identity_id: UUID | None = None
     sequence_count: int = Field(default=5, ge=1, le=10)
+    stop_on_reply: bool = True
+    open_tracking: bool = False  # off by default: tracking pixels and rewritten links hurt cold-email delivery
+    link_tracking: bool = False
+    owner_company: str | None = Field(default=None, max_length=200)
+    owner_name: str | None = Field(default=None, max_length=200)
+    client_email: Email | None = None
+    calendly: CalendlyConfig | None = None  # this campaign's own Calendly (admins); stored encrypted
 
     @model_validator(mode="after")
     def _window(self) -> CampaignIn:
@@ -71,6 +79,13 @@ class CampaignUpdate(_Schedule):
     send_to: time | None = None
     daily_limit: int | None = Field(default=None, ge=1, le=1000)
     sender_identity_id: UUID | None = None
+    stop_on_reply: bool | None = None
+    open_tracking: bool | None = None
+    link_tracking: bool | None = None
+    owner_company: str | None = Field(default=None, max_length=200)
+    owner_name: str | None = Field(default=None, max_length=200)
+    client_email: Email | None = None
+    calendly: CalendlyConfig | None = None  # null removes this campaign's Calendly (the workspace one applies)
 
 
 class CampaignCounts(BaseModel):
@@ -106,6 +121,13 @@ class CampaignOut(BaseModel):
     daily_limit: int
     sender_identity_id: UUID | None
     sequence_count: int
+    stop_on_reply: bool
+    open_tracking: bool
+    link_tracking: bool
+    owner_company: str | None
+    owner_name: str | None
+    client_email: str | None
+    calendly_last4: str | None  # masked: the token itself is never returned
     counts: CampaignCounts
     created_at: datetime
     updated_at: datetime
