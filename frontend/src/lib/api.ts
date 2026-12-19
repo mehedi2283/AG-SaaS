@@ -243,6 +243,13 @@ export type Campaign = {
   daily_limit: number;
   sender_identity_id: string | null;
   sequence_count: number;
+  stop_on_reply: boolean;
+  open_tracking: boolean;
+  link_tracking: boolean;
+  owner_company: string | null;
+  owner_name: string | null;
+  client_email: string | null;
+  calendly_last4: string | null; // masked: this campaign's own Calendly token
   counts: {
     leads: number;
     new: number;

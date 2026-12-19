@@ -23,7 +23,8 @@ _FIELDS = (
     "c.id, c.name, c.channel, c.status, c.launch_status, c.launch_error, c.launched_at, c.offer_summary,"
     " c.offer_details, c.attachment_url, c.banner_url, c.banner_position,"
     " c.report_emails, c.timezone, c.sending_days, c.send_from,"
-    " c.send_to, c.daily_limit, c.sender_identity_id, c.created_at, c.updated_at"
+    " c.send_to, c.daily_limit, c.sender_identity_id, c.stop_on_reply, c.open_tracking, c.link_tracking,"
+    " c.owner_company, c.owner_name, c.client_email, c.calendly_last4, c.created_at, c.updated_at"
 )
 COUNT_KEYS = (
     "leads",

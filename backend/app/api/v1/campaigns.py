@@ -5,9 +5,10 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps import get_queue, tenant_db
+from app.api.deps import get_crypto, get_queue, tenant_db
 from app.core.auth import TenantContext, current_tenant, require_role
 from app.core.config import Settings, app_settings
+from app.core.crypto import Crypto
 from app.domain.campaigns import service
 from app.domain.campaigns.schemas import CampaignIn, CampaignOut, CampaignUpdate, StepOut, StepsIn
 from app.queue import JobQueue
@@ -27,8 +28,9 @@ async def create_campaign(
     body: CampaignIn,
     ctx: TenantContext = Depends(require_role("member")),
     conn: asyncpg.Connection = Depends(tenant_db),
+    crypto: Crypto = Depends(get_crypto),
 ) -> CampaignOut:
-    return await service.create_campaign(conn, ctx, body)
+    return await service.create_campaign(conn, ctx, crypto, body)
 
 
 @router.get("/{campaign_id}")
@@ -44,8 +46,9 @@ async def update_campaign(
     body: CampaignUpdate,
     ctx: TenantContext = Depends(require_role("member")),
     conn: asyncpg.Connection = Depends(tenant_db),
+    crypto: Crypto = Depends(get_crypto),
 ) -> CampaignOut:
-    return await service.update_campaign(conn, ctx, campaign_id, body)
+    return await service.update_campaign(conn, ctx, crypto, campaign_id, body)
 
 
 @router.delete("/{campaign_id}", status_code=status.HTTP_204_NO_CONTENT)

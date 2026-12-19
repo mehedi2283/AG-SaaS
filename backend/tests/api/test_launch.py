@@ -102,6 +102,8 @@ async def test_launch_creates_the_campaign_and_pushes_leads_with_variables(
     lapi: LeadsHarness, seed: Seed, settings: Settings, superuser: psycopg.Connection
 ) -> None:
     tenant_id, headers, campaign = await ready_campaign(lapi, seed, settings)
+    r = await lapi.client.patch(f"/v1/campaigns/{campaign['id']}", json={"link_tracking": True}, headers=headers)
+    assert r.status_code == 200, r.text
     r = await lapi.client.post(f"/v1/campaigns/{campaign['id']}/launch", headers=headers)
     assert r.status_code == 202, r.text
     job = lapi.queue.jobs[-1]
@@ -119,6 +121,7 @@ async def test_launch_creates_the_campaign_and_pushes_leads_with_variables(
     schedule = created["campaign_schedule"]["schedules"][0]
     assert schedule["days"] == {"1": True, "3": True} and schedule["timezone"] == "Europe/Lisbon"
     assert created["email_list"] == ["rahim@gazi.example"] and created["stop_on_reply"] is True
+    assert created["link_tracking"] is True and created["open_tracking"] is False  # the campaign's switches
     assert created["text_only"] is False and created["first_email_text_only"] is False  # images allowed
 
     leads = [c[2] for c in calls if c[1] == "/api/v2/leads"]

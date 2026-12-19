@@ -28,6 +28,9 @@ class CampaignSpec:
     send_to: str
     daily_limit: int
     delays: list[int]  # wait in days before each step (step 1 = 0)
+    stop_on_reply: bool = True
+    open_tracking: bool = False
+    link_tracking: bool = False
 
 
 def campaign_body(spec: CampaignSpec) -> dict[str, Any]:
@@ -58,9 +61,9 @@ def campaign_body(spec: CampaignSpec) -> dict[str, Any]:
         "sequences": [{"steps": steps}],
         "email_list": [spec.sender_email],
         "daily_limit": spec.daily_limit,
-        "stop_on_reply": True,
-        "link_tracking": False,
-        "open_tracking": False,
+        "stop_on_reply": spec.stop_on_reply,
+        "link_tracking": spec.link_tracking,
+        "open_tracking": spec.open_tracking,
         "text_only": False,
         "first_email_text_only": False,  # the first email may carry a banner image
     }

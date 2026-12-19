@@ -651,3 +651,51 @@ a.src { color: var(--violet); }
   padding: 10px 16px; margin: -1px 0 16px; border-radius: var(--radius);
   background: #fff4e0; border: 1px solid #f0c77a; color: #5c3d06; font-size: var(--t-14);
 }
+
+/* Campaign builder: tabs across the top like the original Gazi app, one panel, actions at the foot. */
+.builder { display: grid; gap: 18px; }
+.builder-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--rail); overflow-x: auto; }
+.builder-tab {
+  display: inline-flex; align-items: center; gap: 10px; padding: 9px 14px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--ink-2); font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.builder-tab:hover { color: var(--ink); }
+.builder-tab[aria-selected="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(22, 33, 62, 0.1); }
+.builder-tab-n {
+  display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px;
+  background: var(--rule); color: var(--ink-2); font-size: var(--t-13);
+}
+.builder-tab[aria-selected="true"] .builder-tab-n { background: var(--ink); color: #fff; }
+.builder-tab-flag { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+.builder-panel { display: grid; gap: 18px; padding: 26px; border: 1px solid var(--rule); border-radius: 14px; background: var(--paper); }
+.builder-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.builder-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tile-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.tile {
+  display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px; border-radius: 12px;
+  border: 1.5px solid var(--rule-strong); cursor: pointer;
+}
+.tile:has(input:checked) { border-color: var(--ink); background: var(--violet-wash); }
+.tile input { margin-top: 3px; accent-color: var(--ink); }
+.tile .row-name, .tile .row-desc { display: block; }
+.day-tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.day-tile {
+  display: grid; justify-items: center; gap: 6px; padding: 14px 4px; border-radius: 12px;
+  border: 1.5px solid var(--rule-strong); font-weight: 600; cursor: pointer;
+}
+.day-tile:has(input:checked) { border-color: var(--ink); background: var(--violet-wash); }
+.day-tile input { accent-color: var(--ink); }
+.step-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.step-card {
+  display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--rule);
+  border-radius: 12px; flex-wrap: wrap;
+}
+.step-card .field { flex: 1; min-width: 160px; }
+.step-n {
+  display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px;
+  background: var(--ink); color: #fff; font-weight: 700;
+}
+@media (max-width: 860px) {
+  .builder-panel { padding: 18px; }
+  .day-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
