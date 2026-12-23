@@ -12,10 +12,15 @@ import asyncpg
 import httpx
 import psycopg
 import pytest
+from fastapi import Depends
 
+from app.api.deps import get_crypto, tenant_db
+from app.core.auth import TenantContext, require_role
 from app.core.config import Settings
 from app.core.crypto import Crypto, Sealed
 from app.db.pool import create_pool
+from app.domain.campaigns import service
+from app.domain.campaigns.schemas import CampaignIn, CampaignOut
 from app.domain.leads.importer import import_leads
 from app.domain.senders.service import signature_aad
 from app.main import create_app
@@ -49,6 +54,17 @@ async def lapi(settings: Settings, crypto: Crypto, tmp_path: Path) -> AsyncItera
     pool = await create_pool(local.database_url.get_secret_value(), max_size=4)
     queue = FakeQueue()
     app = create_app(local, pool=pool, queue=queue, auth_admin=FakeAuthAdmin(), crypto=crypto)
+
+    # Seed existing campaigns without requiring a live HubSpot account. Only registered on the test app.
+    @app.post("/test/campaigns", status_code=201)
+    async def seed_campaign(
+        body: CampaignIn,
+        ctx: TenantContext = Depends(require_role("member")),
+        conn: asyncpg.Connection = Depends(tenant_db),
+        crypto: Crypto = Depends(get_crypto),
+    ) -> CampaignOut:
+        return await service.create_campaign(conn, ctx, crypto, body)
+
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -65,7 +81,7 @@ async def workspace(h: LeadsHarness, seed: Seed) -> tuple[UUID, dict[str, str]]:
 
 async def new_campaign(h: LeadsHarness, headers: dict[str, str], **extra: Any) -> dict[str, Any]:
     r = await h.client.post(
-        "/v1/campaigns", json={"name": "Spring buyers", "channel": "email", **extra}, headers=headers
+        "/test/campaigns", json={"name": "Spring buyers", "channel": "email", **extra}, headers=headers
     )
     assert r.status_code == 201, r.text
     body: dict[str, Any] = r.json()
@@ -132,7 +148,7 @@ async def test_campaign_gets_default_sequence_and_sender(lapi: LeadsHarness, see
     assert r.status_code == 422  # later steps need a delay
 
     r = await lapi.client.post(
-        "/v1/campaigns", json={"name": "x", "channel": "email", "timezone": "Mars/Base"}, headers=headers
+        "/test/campaigns", json={"name": "x", "channel": "email", "timezone": "Mars/Base"}, headers=headers
     )
     assert r.status_code == 422
 
@@ -166,19 +182,25 @@ async def test_campaign_builder_fields_and_its_own_calendly(lapi: LeadsHarness, 
     async with as_worker(lapi.pool, tenant_id) as conn:  # the workspace Calendly applies again
         assert await campaign_calendly_url(conn, lapi.crypto, tenant_id, UUID(campaign["id"])) is None
 
-    # Members create campaigns, but only admins hold the workspace key that encrypts a Calendly token.
+    # Only admins hold the workspace key that encrypts a Calendly token.
     member = auth(seed.a.users["member"], seed.a.id, "member")
     r = await lapi.client.post(
-        "/v1/campaigns", json={"name": "x", "channel": "email", "calendly": calendly}, headers=member
+        "/test/campaigns", json={"name": "x", "channel": "email", "calendly": calendly}, headers=member
     )
     assert r.status_code == 403
     names = [c["name"] for c in (await lapi.client.get("/v1/campaigns", headers=member)).json()]
     assert "x" not in names  # nothing half-created
 
 
+async def test_manual_creation_is_unavailable(lapi: LeadsHarness, seed: Seed) -> None:
+    _, headers = await workspace(lapi, seed)
+    r = await lapi.client.post("/v1/campaigns", json={"name": "Manual", "channel": "email"}, headers=headers)
+    assert r.status_code == 405
+
+
 async def test_viewers_cannot_create_campaigns(lapi: LeadsHarness, seed: Seed) -> None:
     r = await lapi.client.post(
-        "/v1/campaigns",
+        f"/v1/brief-submissions/{seed.a.id}/campaign",
         json={"name": "x", "channel": "email"},
         headers=auth(seed.a.users["viewer"], seed.a.id, "viewer"),
     )
@@ -280,7 +302,7 @@ async def test_other_tenants_campaign_is_not_found(lapi: LeadsHarness, seed: See
 async def test_banner_link_must_be_https(lapi: LeadsHarness, seed: Seed) -> None:
     headers = auth(seed.a.users["member"], seed.a.id, "member")
     r = await lapi.client.post(
-        "/v1/campaigns",
+        "/test/campaigns",
         json={"name": "B", "channel": "email", "banner_url": "http://insecure.example/b.png"},
         headers=headers,
     )

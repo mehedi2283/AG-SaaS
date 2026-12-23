@@ -153,7 +153,7 @@ async def get_campaign(conn: asyncpg.Connection, campaign_id: UUID) -> CampaignO
 async def create_campaign(
     conn: asyncpg.Connection, ctx: TenantContext, crypto: Crypto, body: CampaignIn
 ) -> CampaignOut:
-    values = _plain(body.model_dump(exclude={"sequence_count", "calendly"}))
+    values = _plain(body.model_dump(exclude={"sequence_count", "sequence_delays", "calendly"}))
     if values["sender_identity_id"] is None:
         values["sender_identity_id"] = await conn.fetchval(
             "select id from public.sender_identities where is_default limit 1"
@@ -161,7 +161,10 @@ async def create_campaign(
     values["created_by"] = ctx.principal.user_id
     async with conn.transaction():
         campaign_id = await repo.insert_campaign(conn, values)
-        await repo.replace_steps(conn, campaign_id, default_steps(body.channel, body.sequence_count))
+        steps = default_steps(body.channel, body.sequence_count)
+        if body.sequence_delays is not None:
+            steps = [(n, body.sequence_delays[n - 1], angle) for n, _, angle in steps]
+        await repo.replace_steps(conn, campaign_id, steps)
         if body.calendly is not None:
             await _save_calendly(conn, ctx, crypto, campaign_id, body.calendly)
     await record(

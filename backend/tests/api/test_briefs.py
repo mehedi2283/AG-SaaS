@@ -93,7 +93,7 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
                     {"listId": "10", "name": "Spice importers", "objectTypeId": "0-1"},
                     {"listId": "11", "name": "Company segment", "objectTypeId": "0-2"},
                     {"listId": "20", "name": "US Supplier Prospect", "objectTypeId": "0-2"},
-                    {"listId": "21", "name": "Foodea - US Buyer Prospects", "objectTypeId": "0-2"},
+                    {"listId": "21", "name": "Jindal Home - US Buyer Prospects", "objectTypeId": "0-2"},
                 ]
             },
         )
@@ -184,7 +184,11 @@ async def test_link_shows_the_workspaces_hubspot_data_and_stores_the_answer(bapi
     # Suppliers and buyers come from HubSpot company lists named "...supplier..." / "...buyer...".
     assert opts["suppliers"] == [{"id": "2", "name": "jindal Home"}]
     assert opts["buyers"] == [{"id": "1", "name": "Foodco", "supplier_ids": ["2"]}]
-    assert HUBSPOT_CALLS[0].headers["authorization"] == "Bearer pat-na1-secret-0000"  # this workspace's key
+    assert sum(c.url.path == "/crm/v3/lists/21/memberships" for c in HUBSPOT_CALLS) == 1
+    # Independent providers can finish in either order. Every HubSpot call uses this workspace's key.
+    assert {r.headers["authorization"] for r in HUBSPOT_CALLS if r.url.host == "api.hubapi.com"} == {
+        "Bearer pat-na1-secret-0000"
+    }
     assert opts["instantly_accounts"] == ["abbas@send.example", "zara@send.example"]  # active mailboxes only
 
     r = await bapi.client.post(f"/public/brief/{token}", json=_brief())
@@ -514,11 +518,11 @@ async def test_an_admin_copies_the_client_signature_onto_a_sender(
 
 
 async def test_answers_filled_in_the_app_become_a_campaign(
-    bapi: Harness, seed: Seed, settings: Settings, superuser: psycopg.Connection
+    bapi: Harness, seed: Seed, settings: Settings, superuser: psycopg.Connection, tmp_path: Path
 ) -> None:
     from app.core.config import app_settings
 
-    https = settings.model_copy(update={"app_url": "https://app.example.com"})  # banners need an https address
+    https = settings.model_copy(update={"app_url": "https://app.example.com", "imports_dir": str(tmp_path)})
     bapi.app.dependency_overrides[app_settings] = lambda: https  # type: ignore[attr-defined]
     headers = await _workspace(bapi, seed, hubspot=True, instantly=True)
     link = (await bapi.client.post("/v1/brief-links/in-app", headers=headers)).json()
@@ -545,9 +549,16 @@ async def test_answers_filled_in_the_app_become_a_campaign(
     member = auth(seed.a.users["member"], seed.a.id, "member")
     path = f"/v1/brief-submissions/{sid}/campaign"
     assert (await bapi.client.post(path, json={"name": "x", "channel": "email"}, headers=member)).status_code == 403
-    r = await bapi.client.post(path, json={"name": "Jindal US", "channel": "email"}, headers=headers)
+    campaign = {"name": "Jindal US", "channel": "email", "sequence_count": 3}
+    for invalid in ([0], [1, 2, 3], [0, 0, 1], [0, 1, 61]):
+        r = await bapi.client.post(path, json={**campaign, "sequence_delays": invalid}, headers=headers)
+        assert r.status_code == 422
+    r = await bapi.client.post(path, json={**campaign, "sequence_delays": [0, 2, 6]}, headers=headers)
     assert r.status_code == 201, r.text
     c = r.json()
+    steps = (await bapi.client.get(f"/v1/campaigns/{c['id']}/steps", headers=headers)).json()
+    assert [s["delay_days"] for s in steps] == [0, 2, 6]
+    assert steps[-1]["angle"].startswith("Breakup")
     assert c["example_instructions"] == "Introduce the spice range." and c["example_versions"] == ["v1", "v2"]
     assert c["example_email"].startswith("Subject: Spice range") and "Jindal Home" in c["offer_summary"]
     assert c["banner_position"] == "bottom" and c["banner_url"] == "https://app.example.com" + up.json()["url"]

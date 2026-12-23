@@ -8,7 +8,7 @@ import { api, errorMessage, type Campaign } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 
 export default function LeadsPage() {
-  const { toast } = useWorkspace();
+  const { toast, can } = useWorkspace();
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
 
   useEffect(() => {
@@ -31,12 +31,15 @@ export default function LeadsPage() {
       {campaigns && campaigns.length === 0 && (
         <section className="empty">
           <p className="letter">Buyers belong to a campaign.</p>
-          <p className="muted">Create a campaign first, then import an Apollo export into it.</p>
-          <div className="actions">
-            <Link href="/campaigns/new" className="btn btn-primary">
-              New campaign
-            </Link>
-          </div>
+          {can("admin") ? (
+            <div className="actions">
+              <Link href="/campaigns/new" className="btn btn-primary">
+                New campaign
+              </Link>
+            </div>
+          ) : (
+            <p className="muted">Ask an owner or admin to create the first campaign.</p>
+          )}
         </section>
       )}
 

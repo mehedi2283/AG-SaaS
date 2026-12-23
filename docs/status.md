@@ -4,7 +4,7 @@ Read this first in a new session, after `CLAUDE.md`. It holds what the first bui
 in the code: where things stand, what was found in the old n8n setup, open questions and the owner's
 preferences. Update it at the end of each session.
 
-Last updated: 2026-11-29 (first production install and deploy pipeline).
+Last updated 2026-12-23 (campaign setup and delivery).
 
 ## Where things stand
 
@@ -210,10 +210,8 @@ the workflow code and must be checked against a real event before the reply pipe
    - Logo mark: `src/components/GaziLogo.tsx`; favicon: `src/app/icon.svg`.
    - The token name `--violet` now holds navy so old pages follow; `--accent` is the purple.
    - The client survey uses its own `.gz-*` styles; the app uses the shared tokens in `globals.css`.
-7. Campaign builder in the style of the old Gazi app (github.com/mehedi2283/gazi, `components/campaigns/CampaignForm.tsx`):
-   - tabs: Basics (channel; stop-on-reply / open / link tracking sent to Instantly; owner company, creator,
-     client email) · Schedule · Sender profile (pick or create a sender inline, offer, per-campaign Calendly, links,
-     banner, reports) · Sequence (waits + launch preview) · Leads (Apollo or CSV, started right after create);
+7. Existing campaigns retain Basics, Schedule and Sender profile in CampaignForm, with separate Sequence and
+   Leads tabs for timing and imports.
    - per-campaign Calendly is encrypted (`campaigns.calendly_ciphertext`, admins only; column grants hide it from
      `authenticated`) and replaces the workspace link in that campaign's replies.
 8. Campaign Example email tab: `POST /v1/campaigns/{id}/example/stream` reuses the client-page writer
@@ -221,18 +219,23 @@ the workflow code and must be checked against a real event before the reply pipe
    `example_instructions` / `example_email` / `example_versions`, and `email_step` v5 makes every buyer's messages
    follow them.
 
-9. New campaign starts with the client page (owner request 2026-12-19: "everything the client said must come
-   before creating a campaign"):
-   - admins see the same 7-step survey inside the app (`BriefSurvey` in `components/brief/`, `embedded`) through an
-     in-app link (`POST /v1/brief-links/in-app`; `brief_links.in_app`, hidden from Client links, one live per person);
-   - then Basics / Schedule / Sequence, and `POST /v1/brief-submissions/{id}/campaign` creates the campaign:
-     the supplier's HubSpot details become the offer; the prompt, final email and versions become the example; the
-     banner and its position, the Cc and every Instantly mailbox carry over (`campaigns.cc_email`, `extra_mailboxes`,
-     sent to Instantly as `email_list` / `cc_list`); the first mailbox becomes the sender (found or created), with
-     the client's signature; the people in the HubSpot contact list are imported as buyers through the normal CSV
-     import (dedupe and review included);
-   - client answers in Settings → Client links have "Create campaign from these answers" (`/campaigns/new?answers=`);
-   - members, or "Skip the setup", get the plain builder. Migration 202612190004.
+9. New campaigns (updated 2026-12-23)
+   - Owners and admins use one email workflow. The manual builder and POST /v1/campaigns were removed.
+     Existing campaigns, including LinkedIn, still have their settings. No new migration (uses 202612190004).
+   - The in-app BriefSurvey groups the audience on one screen, then Instructions, Draft, Final email, Sender
+     and Delivery. Client links retain the seven public questions. Settings → Client links can still open
+     /campaigns/new?answers=<id> directly at Delivery.
+   - Campaign name is editable immediately. The three audience controls fill in as the options arrive.
+     A private link comes from POST /v1/brief-links/in-app (one per person). Provider reads overlap and
+     buyer labels reuse the list memberships. Retrying a failed load keeps the campaign name.
+   - The contact list supplies recipients independently of the companies selected for the sample email.
+     The buyer companies do not filter the import. The in-app sender requires Instantly.
+   - Create saves the answers, then POST /v1/brief-submissions/{id}/campaign creates the campaign with the
+     supplier's offer, instructions, example, versions, banner position, Cc, signature and mailboxes.
+     Optional sequence_delays are validated and stored with the steps in the creation transaction.
+     The normal CSV import handles HubSpot contacts and duplicate review. Launch is a separate action.
+   - Checked with 437 backend tests on disposable PostgreSQL 16, Ruff, mypy, frontend lint, types, production
+     build and browser walkthroughs with simulated responses (including failure, retry and saved answers).
 
 **Open items**
 - None of the above was tried against real OpenAI / HubSpot / Instantly in production. Everything was checked

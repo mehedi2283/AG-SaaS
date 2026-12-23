@@ -49,6 +49,7 @@ class CampaignIn(_Schedule):
     daily_limit: int = Field(default=50, ge=1, le=1000)
     sender_identity_id: UUID | None = None
     sequence_count: int = Field(default=5, ge=1, le=10)
+    sequence_delays: list[Annotated[int, Field(ge=0, le=60)]] | None = Field(default=None, max_length=10)
     stop_on_reply: bool = True
     open_tracking: bool = False  # off by default: tracking pixels and rewritten links hurt cold-email delivery
     link_tracking: bool = False
@@ -61,6 +62,11 @@ class CampaignIn(_Schedule):
 
     @model_validator(mode="after")
     def _window(self) -> CampaignIn:
+        if self.sequence_delays is not None:
+            if len(self.sequence_delays) != self.sequence_count:
+                raise ValueError("provide one delay per step")
+            if self.sequence_delays[0] != 0 or 0 in self.sequence_delays[1:]:
+                raise ValueError("only the first step has a zero delay")
         if self.send_from >= self.send_to:
             raise ValueError("send_from must be before send_to")
         return self

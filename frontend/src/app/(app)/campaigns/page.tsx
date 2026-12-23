@@ -26,7 +26,7 @@ export default function CampaignsPage() {
           <h1 className="title">Campaigns</h1>
           <p className="lede">Each campaign is one offer to one group of buyers, sent by email or on LinkedIn.</p>
         </div>
-        {can("member") && (
+        {can("admin") && (
           <Link href="/campaigns/new" className="btn btn-primary">
             New campaign
           </Link>
@@ -38,10 +38,9 @@ export default function CampaignsPage() {
         <section className="empty">
           <p className="letter">Your first campaign starts here.</p>
           <p className="muted">
-            Describe what you sell, then import buyers from an Apollo export. Gazi writes each buyer their own sequence
-            and sends it through Instantly or HeyReach.
+            Owners and admins can start with client setup, then schedule the email sequence.
           </p>
-          {can("member") && (
+          {can("admin") && (
             <div className="actions">
               <Link href="/campaigns/new" className="btn btn-primary">
                 New campaign

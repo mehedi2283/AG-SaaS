@@ -12,7 +12,7 @@ from app.core.auth import TenantContext, current_tenant, require_role
 from app.core.config import Settings, app_settings
 from app.core.crypto import Crypto
 from app.domain.campaigns import service
-from app.domain.campaigns.schemas import CampaignExampleIn, CampaignIn, CampaignOut, CampaignUpdate, StepOut, StepsIn
+from app.domain.campaigns.schemas import CampaignExampleIn, CampaignOut, CampaignUpdate, StepOut, StepsIn
 from app.llm.client import LlmClient
 from app.queue import JobQueue
 
@@ -24,16 +24,6 @@ async def list_campaigns(
     _: TenantContext = Depends(current_tenant), conn: asyncpg.Connection = Depends(tenant_db)
 ) -> list[CampaignOut]:
     return await service.list_campaigns(conn)
-
-
-@router.post("", status_code=status.HTTP_201_CREATED)
-async def create_campaign(
-    body: CampaignIn,
-    ctx: TenantContext = Depends(require_role("member")),
-    conn: asyncpg.Connection = Depends(tenant_db),
-    crypto: Crypto = Depends(get_crypto),
-) -> CampaignOut:
-    return await service.create_campaign(conn, ctx, crypto, body)
 
 
 @router.get("/{campaign_id}")

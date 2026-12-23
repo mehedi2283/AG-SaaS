@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { FindBuyers, type BuyersClient } from "@/components/buyers/FindBuyers";
 import { EmailPreview } from "@/components/EmailPreview";
 import { GaziLogo } from "@/components/GaziLogo";
-import { readEvents } from "@/lib/api";
+import { api, errorMessage, readEvents } from "@/lib/api";
 
 type Sender = "instantly" | "personal";
 type Choice = { id: string; name: string };
@@ -50,17 +50,21 @@ async function problem(r: Response): Promise<string> {
   return body?.detail ?? `Something went wrong (${r.status}). Try again.`;
 }
 
-/** The client's campaign setup survey. On a client link it stands alone; inside the app (New campaign) it is
- * `embedded`: no logo bar or Find buyers tab, and saving hands the saved answers' id to `onSaved`. */
-export function BriefSurvey({
-  token,
-  embedded = false,
-  onSaved,
-}: {
-  token: string;
-  embedded?: boolean;
-  onSaved?: (submissionId: string) => void;
-}) {
+type CampaignSetup = {
+  name: string;
+  setName: (name: string) => void;
+  delivery: (save: () => Promise<string>, back?: () => void) => ReactNode;
+};
+
+type SurveyProps = { token: string; campaign?: never } | { campaign: CampaignSetup; token?: never };
+
+// Public links use the original seven questions. In the app, the audience is one screen and delivery is last.
+export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
+  const embedded = !!campaign;
+  const [token, setToken] = useState(publicToken ?? "");
+  const [attempt, setAttempt] = useState(0);
+  const [submissionId, setSubmissionId] = useState("");
+  const linkRequest = useRef<Promise<string> | null>(null);
   const [options, setOptions] = useState<Options | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -102,8 +106,11 @@ export function BriefSurvey({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [tab, setTab] = useState<"setup" | "buyers">("setup");
-  const [step, setStep] = useState(0);
-  const [maxStep, setMaxStep] = useState(0); // the furthest step reached: the route lets you jump back to any of them
+  // In-app audience combines the first three public questions and advances directly to instructions.
+  const first = embedded ? 2 : 0;
+  const [step, setStep] = useState(first);
+  const progress = useRef<HTMLElement>(null);
+  const [maxStep, setMaxStep] = useState(first);
   const [attachOn, setAttachOn] = useState(false);
   const [buyersNotice, setBuyersNotice] = useState<{ message: string; tone: "done" | "error" } | null>(null);
   // Find buyers through this link: the API scopes every search to the link that started it.
@@ -134,21 +141,43 @@ export function BriefSurvey({
   }, [token]);
 
   useEffect(() => {
-    call(encodeURIComponent(token))
-      .then(async (r) => {
-        if (r.status === 404)
-          return setLoadError(
-            "This link doesn't work any more. Ask for a new one.",
-          );
-        if (!r.ok) return setLoadError(await problem(r));
-        setOptions((await r.json()) as Options);
-      })
-      .catch(() =>
-        setLoadError(
-          "Gazi didn't respond. Check your connection and reload the page.",
-        ),
-      );
-  }, [token]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load() {
+      // Issuing another link revokes the previous one. Reuse the request across Strict Mode effect replays.
+      if (embedded) {
+        linkRequest.current ??= api<{ url_path: string }>("/v1/brief-links/in-app", { method: "POST" })
+          .then((link) => link.url_path.replace("/brief/", ""));
+      }
+      const key = publicToken ?? (await linkRequest.current);
+      if (signal.aborted) return;
+      if (!key) throw new Error("Couldn't open the campaign setup. Try again.");
+      const r = await call(encodeURIComponent(key), { signal });
+      if (r.status === 404) {
+        throw new Error(embedded ? "This setup expired. Try again." : "This link doesn't work any more. Ask for a new one.");
+      }
+      if (!r.ok) throw new Error(await problem(r));
+      const data = (await r.json()) as Options;
+      if (!signal.aborted) {
+        setToken(key);
+        setOptions(data);
+      }
+    }
+    void load().catch((e) => {
+      if (!signal.aborted) setLoadError(e instanceof TypeError ? "Check your connection and try again." : errorMessage(e));
+    });
+    return () => controller.abort();
+  }, [publicToken, embedded, attempt]);
+
+  function retry() {
+    linkRequest.current = null;
+    setLoadError(null);
+    setSupplier("");
+    setBuyers([]);
+    setLeadList("");
+    setOptions(null);
+    setAttempt((n) => n + 1);
+  }
 
   const pick = (list: Choice[], id: string) => list.find((c) => c.id === id);
 
@@ -241,7 +270,8 @@ export function BriefSurvey({
           setExample(draft);
           setFindings(e.findings);
           setVersions((list) => [...list, draft]);
-          setFinalEmail((current) => current || draft); // start the final email from the first draft
+          // Follow revisions until someone edits the final text or explicitly chooses another version.
+          setFinalEmail((text) => (!text || (embedded && text === before) ? draft : text));
           setExampleFor(current);
           if (revise) {
             setRevisions((list) => [...list, changes.trim()]);
@@ -265,7 +295,8 @@ export function BriefSurvey({
   // Checks the typed address against the workspace's Instantly accounts, then adds it.
   async function addMailbox() {
     const email = instantlyAccount.trim().toLowerCase();
-    if (!email) return;
+    if (checking || !email) return;
+    if (mailboxes.length >= 20) return setMailboxError("You can add up to 20 addresses.");
     if (!EMAIL.test(email))
       return setMailboxError("That isn't a valid email address.");
     if (mailboxes.some((m) => m.email === email))
@@ -290,29 +321,17 @@ export function BriefSurvey({
     }
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function save(): Promise<string> {
+    // If creation failed after saving, reuse the answer (and its attachments) on retry.
+    if (submissionId) return submissionId;
+    if (!options) throw new Error("Wait for the company lists and try again.");
     const from =
       sender === "instantly"
         ? mailboxes.map((m) => m.email)
         : gmail
           ? [gmail]
           : [];
-    if (from.length === 0)
-      return setError(
-        sender === "instantly"
-          ? "Add at least one Instantly email account (type it and press Enter)."
-          : "Choose the email address the campaign sends from.",
-      );
-    if (cc.trim() && !EMAIL.test(cc.trim()))
-      return setError("The Cc address isn't a valid email.");
-    if (!supplier || buyers.length === 0 || !leadList)
-      return setError("Choose a supplier, at least one buyer and a lead list.");
-    if (!prompt.trim())
-      return setError("Write a prompt so Gazi knows what to say.");
-    if (!exampleReady)
-      return setError("Write the example and check it before saving.");
-    if (!options) return;
+    if (!from.length) throw new Error("Choose a sending account.");
     setError(null);
     setBusy(true);
     try {
@@ -336,46 +355,61 @@ export function BriefSurvey({
           revisions,
         }),
       });
-      if (!r.ok) return setError(await problem(r));
+      if (!r.ok) throw new Error(await problem(r));
       const { id } = (await r.json()) as { id: string };
-      if (onSaved) return onSaved(id);
-      setSaved(true);
-    } catch {
-      setError("Gazi didn't respond. Check your connection and try again.");
+      if (embedded) setSubmissionId(id);
+      return id;
     } finally {
       setBusy(false);
     }
   }
 
   const bannerFiles = files.filter((f) => f.purpose === "banner");
-  const steps: { title: string; ready: boolean }[] = [
+  const steps = [
     { title: "Supplier", ready: Boolean(supplier) },
     { title: "Buyers", ready: buyers.length > 0 },
-    { title: "Contact list", ready: Boolean(leadList) },
-    { title: "Instructions", ready: Boolean(prompt.trim()) },
-    { title: "Example", ready: exampleReady },
-    { title: "Final email", ready: Boolean(finalEmail.trim()) },
+    {
+      title: "Contact list",
+      next: "Continue to instructions",
+      ready: Boolean(leadList && (!campaign || (campaign.name.trim() && supplier && buyers.length))),
+    },
+    { title: "Instructions", next: "Continue to draft", ready: Boolean(prompt.trim()) },
+    { title: "Example", next: "Review email", ready: exampleReady },
+    { title: "Final email", next: "Choose sender", ready: Boolean(finalEmail.trim()) },
     { title: "Sender", ready: true },
   ];
   const last = steps.length - 1;
+  const locked = busy || writing || uploading || checking;
+  const canVisit = (to: number) =>
+    !locked && !submissionId && to <= maxStep && steps.slice(first, to).every((s) => s.ready);
   const go = (to: number) => {
     setError(null);
     setStep(to);
     setMaxStep((m) => Math.max(m, to));
+    if (embedded) progress.current?.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
   };
-  // Enter (or Continue) moves on; the last step saves.
+  // Client links save on the sender step. In-app answers are saved when Create campaign is pressed.
   function onForm(event: FormEvent) {
     event.preventDefault();
+    if (locked) return;
     if (step < last) {
       if (steps[step].ready) go(step + 1);
       return;
     }
-    void submit(event);
+    if (sender === "instantly" && (!mailboxes.length || (embedded && instantlyAccount.trim()))) {
+      return setError("Add the sending address first. Press Enter or choose Add.");
+    }
+    if (sender === "personal" && !gmail) return setError("Choose a Gmail account.");
+    if (cc.trim() && !EMAIL.test(cc.trim())) return setError("Enter a valid Cc address.");
+    if (!steps.every((s) => s.ready)) return setError("Complete the earlier steps first.");
+    if (campaign) return go(last + 1);
+    setError(null);
+    void save().then(() => setSaved(true)).catch((e) => setError(errorMessage(e)));
   }
   const supplierName = (id: string) => pick(options?.suppliers ?? [], id)?.name ?? "";
 
-  if (loadError || !options) {
+  if (!campaign && (loadError || !options)) {
     return (
       <main className="gz gz-center">
         <GaziLogo />
@@ -404,9 +438,12 @@ export function BriefSurvey({
   }
 
   const wide = step === 4 || step === 5;
+  const ModelOptions = embedded ? "details" : "div";
+  const Content = embedded ? "div" : "main";
+  const delivery = step > last;
   return (
     <div className={embedded ? "gz gz-embedded" : "gz"}>
-      <header className="gz-top" style={embedded ? { display: "none" } : undefined}>
+      {!embedded && options && <header className="gz-top">
         <GaziLogo />
         {SHOW_FIND_BUYERS && (
           <div className="gz-switch" role="tablist" aria-label="Client page">
@@ -423,9 +460,9 @@ export function BriefSurvey({
           </div>
         )}
         <span className="gz-muted gz-ws">{options.workspace}</span>
-      </header>
+      </header>}
 
-      {tab === "buyers" && (
+      {tab === "buyers" && options && (
         <main className="gz-main gz-wide">
           <h1 className="gz-q">Find buyers</h1>
           <p className="gz-lede">
@@ -451,8 +488,29 @@ export function BriefSurvey({
         </main>
       )}
 
-      <form onSubmit={onForm} noValidate style={tab === "setup" ? undefined : { display: "none" }}>
-        <nav className="gz-route" aria-label="Setup steps">
+      {campaign && (
+        <nav className="campaign-progress" aria-label="Campaign setup" ref={progress} tabIndex={-1}>
+          {["Audience", "Instructions", "Draft", "Final email", "Sender", "Delivery"].map((label, i) => {
+            const target = first + i;
+            const done = target < step;
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-label={label}
+                aria-current={step === target ? "step" : undefined}
+                disabled={!canVisit(target) || target > last}
+                onClick={() => go(target)}
+              >
+                <span aria-hidden="true">{done ? "✓" : i + 1}</span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+      <form hidden={delivery} onSubmit={onForm} noValidate style={tab === "setup" ? undefined : { display: "none" }}>
+        {!embedded && <nav className="gz-route" aria-label="Setup steps">
           <ol>
             {steps.map((s, i) => (
               <li key={s.title} data-state={i === step ? "now" : i <= maxStep ? "done" : "later"}>
@@ -471,17 +529,17 @@ export function BriefSurvey({
           <p className="gz-muted gz-count">
             Step {step + 1} of {steps.length}
           </p>
-        </nav>
+        </nav>}
 
-        <main className={wide ? "gz-main gz-wide" : "gz-main"}>
-          {!options.hubspot_connected && (
+        <Content className={wide ? "gz-main gz-wide" : "gz-main"}>
+          {!embedded && options && !options.hubspot_connected && (
             <p className="notice notice-plain">
               Suppliers, buyers and contact lists come from HubSpot, which isn&apos;t connected yet. Ask the person who
               sent you this link to connect it, then reload.
             </p>
           )}
 
-          {step === 0 && (
+          {options && step === 0 && (
             <Question title="Which supplier is this campaign for?" hint="The company whose products the emails offer.">
               <label htmlFor="b-supplier" className="sr-only">
                 Supplier
@@ -497,7 +555,7 @@ export function BriefSurvey({
             </Question>
           )}
 
-          {step === 1 && (
+          {options && step === 1 && (
             <Question
               title="Which buyers should hear from you?"
               hint="Every buyer you pick gets the same campaign. Labels show the supplier each buyer is linked to in HubSpot."
@@ -512,7 +570,23 @@ export function BriefSurvey({
             </Question>
           )}
 
-          {step === 2 && (
+          {campaign && step === first && (
+            <Audience
+              campaign={campaign}
+              options={options}
+              error={loadError}
+              retry={retry}
+              supplier={supplier}
+              setSupplier={setSupplier}
+              buyers={buyers}
+              setBuyers={setBuyers}
+              supplierName={supplierName}
+              leadList={leadList}
+              setLeadList={setLeadList}
+            />
+          )}
+
+          {!embedded && options && step === 2 && (
             <Question title="Which contact list holds the people to email?" hint="A contact list from HubSpot.">
               <label htmlFor="b-leads" className="sr-only">
                 Contact list
@@ -528,27 +602,29 @@ export function BriefSurvey({
             </Question>
           )}
 
-          {step === 3 && (
+          {options && step === 3 && (
             <Question
-              title="How should the email read?"
-              hint="Your words are the only writing instructions Gazi follows: the angle, the tone, the length, what to mention and what to avoid."
+              title={embedded ? "Writing instructions" : "How should the email read?"}
+              hint="Describe the offer, the tone and what you want the buyer to do next."
             >
               <label htmlFor="b-prompt" className="sr-only">
                 Instructions
               </label>
               <textarea
                 id="b-prompt"
+                maxLength={embedded ? 4000 : 5000}
                 className="gz-input gz-area"
-                rows={8}
+                rows={embedded ? 6 : 8}
                 placeholder="e.g. Offer our certified organic turmeric and chilli. Friendly, under 100 words, end with a question about a sample."
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />
               <div className="gz-row">
-                <div className="gz-field">
-                  <label htmlFor="b-model">AI model</label>
+                <ModelOptions className="gz-field">
+                  {embedded && <summary>Writing model</summary>}
+                  <label className={embedded ? "sr-only" : undefined} htmlFor="b-model">AI model</label>
                   <ModelSelect options={options} value={model || options.default_model} onChange={setModel} />
-                </div>
+                </ModelOptions>
                 <label className="gz-check">
                   <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
                   <span>
@@ -565,8 +641,8 @@ export function BriefSurvey({
                   onChange={(e) => setAttachOn(e.target.checked)}
                 />
                 <span>
-                  Add attachments
-                  <small>A catalogue or price list for the AI to read, or a banner image for the email.</small>
+                  {embedded ? "Reference files and banner" : "Add attachments"}
+                  <small>Use a catalogue or price list for context, or add a banner to the first email.</small>
                 </span>
               </label>
               {(attachOn || files.length > 0) && (
@@ -591,7 +667,7 @@ export function BriefSurvey({
                   )}
                   <div className="gz-row">
                     <div className="gz-field">
-                      <label htmlFor="b-files">Files for the AI to read</label>
+                      <label htmlFor="b-files">Reference files</label>
                       <input
                         id="b-files"
                         type="file"
@@ -637,10 +713,12 @@ export function BriefSurvey({
             </Question>
           )}
 
-          {step === 4 && (
+          {options && step === 4 && (
             <Question
-              title="Write an example"
-              hint="Gazi writes one email so you can check the wording. Ask for changes until it reads right; every draft is kept."
+              title={embedded ? "Sample email" : "Write an example"}
+              hint={embedded
+                ? `From ${supplierName(supplier)} to ${pick(options.buyers, buyer)?.name}.`
+                : "Check the wording and ask for changes. Every draft is kept."}
             >
               <div className="gz-split">
                 <div className="gz-stack">
@@ -672,7 +750,7 @@ export function BriefSurvey({
                       disabled={writing || !supplier || !buyer || !prompt.trim()}
                       onClick={() => void writeExample()}
                     >
-                      {example ? "Write a new one" : "Write the example"}
+                      {embedded ? (example ? "New draft" : "Create draft") : (example ? "Write a new one" : "Write the example")}
                     </button>
                   )}
                   <label htmlFor="b-example" className="sr-only">
@@ -681,10 +759,10 @@ export function BriefSurvey({
                   <textarea
                     id="b-example"
                     className="gz-input gz-area gz-draft"
-                    rows={14}
+                    rows={embedded ? 9 : 14}
                     value={example}
                     readOnly
-                    placeholder="The draft appears here as Gazi writes it."
+                    placeholder={embedded ? "Your draft will appear here." : "The draft appears here as Gazi writes it."}
                   />
                   {exampleError && (
                     <p className="gz-hint gz-error" role="alert">
@@ -698,7 +776,7 @@ export function BriefSurvey({
                         <input
                           id="b-changes"
                           className="gz-input"
-                          placeholder="e.g. Shorter, and mention the organic certificate"
+                          placeholder="Mention the organic certificate"
                           value={changes}
                           maxLength={2000}
                           onChange={(e) => setChanges(e.target.value)}
@@ -732,23 +810,30 @@ export function BriefSurvey({
                   )}
                 </div>
                 <div className="gz-stack">
+                  {embedded && (
+                    <div className="draft-notes">
+                      <h3 className="gz-label">Instructions</h3>
+                      <p>{prompt}</p>
+                    </div>
+                  )}
                   <span className="gz-label">Versions</span>
                   {versions.length === 0 ? (
-                    <p className="gz-muted">Each finished draft is kept here, so nothing is lost when you ask for changes.</p>
+                    <p className="gz-muted">Each draft is saved here for comparison.</p>
                   ) : (
                     <ol className="gz-versions">
                       {versions.map((v, i) => (
                         <li key={i}>
-                          <details open={i === versions.length - 1}>
+                          <details open={!embedded && i === versions.length - 1}>
                             <summary>
                               Version {i + 1}
-                              <span>{i === 0 ? "First draft" : `After change ${i}`}</span>
+                              <span>{embedded ? (i === versions.length - 1 ? "Latest" : "View") : i === 0 ? "First draft" : `After change ${i}`}</span>
                             </summary>
                             <div className="gz-version-text">{v}</div>
                             <div className="gz-inline">
                               <button
                                 className="gz-btn gz-btn-small"
                                 type="button"
+                                disabled={locked || !exampleReady}
                                 onClick={() => {
                                   setFinalEmail(v);
                                   go(5);
@@ -793,10 +878,10 @@ export function BriefSurvey({
             </Question>
           )}
 
-          {step === 5 && (
+          {options && step === 5 && (
             <Question
-              title="Your final email"
-              hint="This is what gets sent. It starts from the first draft: paste another version in or edit it by hand."
+              title={embedded ? "Review the email" : "Your final email"}
+              hint={embedded ? "Edit the sample that will guide each personalized email." : "Start with the first draft, paste another version or edit it by hand."}
             >
               <div className="gz-split">
                 <div className="gz-stack">
@@ -805,8 +890,9 @@ export function BriefSurvey({
                   </label>
                   <textarea
                     id="b-final"
+                    maxLength={10000}
                     className="gz-input gz-area"
-                    rows={14}
+                    rows={embedded ? 9 : 14}
                     value={finalEmail}
                     onChange={(e) => setFinalEmail(e.target.value)}
                   />
@@ -815,13 +901,13 @@ export function BriefSurvey({
                     <textarea
                       id="b-signature"
                       className="gz-input gz-area"
-                      rows={4}
+                      rows={embedded ? 3 : 4}
                       maxLength={2000}
                       placeholder={"Your name\nCompany\nPhone"}
                       value={signature}
                       onChange={(e) => setSignature(e.target.value)}
                     />
-                    <p className="gz-hint">Added under every email. Stored encrypted.</p>
+                    <p className="gz-hint">Added under every email.</p>
                   </div>
                   {bannerFiles.length > 0 && (
                     <div className="gz-field">
@@ -841,7 +927,7 @@ export function BriefSurvey({
                   )}
                 </div>
                 <div className="gz-stack">
-                  <span className="gz-label">How the buyer sees it</span>
+                  <span className="gz-label">Email preview</span>
                   <EmailPreview
                     text={finalEmail}
                     banners={bannerFiles.filter((f) => f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
@@ -853,9 +939,9 @@ export function BriefSurvey({
             </Question>
           )}
 
-          {step === 6 && (
-            <Question title="Who sends it?" hint="The mailbox the campaign sends from. Replies come back to it.">
-              <fieldset className="gz-cards">
+          {options && step === 6 && (
+            <Question title={embedded ? "Sending accounts" : "Who sends it?"} hint="Replies go to the mailbox that sent the email.">
+              {!embedded && <fieldset className="gz-cards">
                 <legend className="sr-only">Email sender</legend>
                 <label className="gz-card">
                   <input type="radio" name="sender" checked={sender === "instantly"} onChange={() => setSender("instantly")} />
@@ -871,7 +957,7 @@ export function BriefSurvey({
                     <small>One of your connected Gmail accounts</small>
                   </span>
                 </label>
-              </fieldset>
+              </fieldset>}
               {sender === "instantly" ? (
                 <div className="gz-field">
                   <label htmlFor="b-instantly">Instantly email accounts</label>
@@ -896,6 +982,7 @@ export function BriefSurvey({
                   <div className="gz-inline">
                     <input
                       id="b-instantly"
+                      disabled={checking}
                       className="gz-input"
                       type="email"
                       list="b-instantly-list"
@@ -903,6 +990,7 @@ export function BriefSurvey({
                       placeholder="name@yourcompany.com"
                       value={instantlyAccount}
                       onChange={(e) => {
+                        setError(null);
                         setInstantlyAccount(e.target.value);
                         setMailboxError(null);
                       }}
@@ -930,7 +1018,7 @@ export function BriefSurvey({
                     ))}
                   </datalist>
                   <p id="b-instantly-hint" className={mailboxError ? "gz-hint gz-error" : "gz-hint"} role={mailboxError ? "alert" : undefined}>
-                    {mailboxError ?? "Type a mailbox and press Enter. Gazi checks it exists in Instantly. Add as many as you like."}
+                    {mailboxError ?? "Press Enter to verify and add each address. You can add up to 20."}
                   </p>
                 </div>
               ) : (
@@ -976,29 +1064,35 @@ export function BriefSurvey({
             </p>
           )}
           <div className="gz-nav">
-            {step > 0 ? (
-              <button className="gz-btn gz-btn-quiet" type="button" onClick={() => go(step - 1)}>
+            {step > first ? (
+              <button className="gz-btn gz-btn-quiet" type="button" disabled={locked} onClick={() => go(step - 1)}>
                 Back
               </button>
             ) : (
               <span />
             )}
             {step < last ? (
-              <button className="gz-btn gz-btn-primary" type="submit" disabled={!steps[step].ready}>
-                Continue
+              <button className="gz-btn gz-btn-primary" type="submit" disabled={locked || !steps[step]?.ready}>
+                {embedded ? steps[step].next : "Continue"}
               </button>
             ) : (
               <button
                 className="gz-btn gz-btn-primary"
                 type="submit"
-                disabled={busy || !exampleReady || !finalEmail.trim()}
+                disabled={locked || !exampleReady || !finalEmail.trim()}
               >
-                {busy ? "Saving…" : embedded ? "Continue to schedule" : "Save campaign setup"}
+                {busy ? "Saving…" : embedded ? "Set delivery" : "Save campaign setup"}
               </button>
             )}
           </div>
-        </main>
+        </Content>
       </form>
+      {/* Keep delivery mounted so that going back to edit the email preserves the schedule. */}
+      {campaign && maxStep > last && (
+        <div hidden={!delivery}>
+          {campaign.delivery(save, submissionId ? undefined : () => go(last))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1102,12 +1196,26 @@ function BuyerSelect(props: {
     </label>
   );
   return (
-    <div className="gz-combo" ref={box} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+    <div
+      className="gz-combo"
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          setOpen(false);
+          box.current?.querySelector("button")?.focus();
+        }
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <button
         type="button"
         className="gz-input gz-combo-button"
+        id="b-buyers"
+        disabled={!props.options.length}
         aria-expanded={open}
-        aria-controls="b-buyer-list"
+        aria-controls={open ? "b-buyer-list" : undefined}
         onClick={() => setOpen((v) => !v)}
       >
         {props.selected.length === 0
@@ -1133,6 +1241,12 @@ function BuyerSelect(props: {
             {others.map(row)}
             {shown.length === 0 && <p className="gz-muted">No buyers match.</p>}
           </div>
+          <button type="button" className="gz-btn gz-btn-small" onClick={() => {
+            setOpen(false);
+            box.current?.querySelector("button")?.focus();
+          }}>
+            Done
+          </button>
         </div>
       )}
       {props.selected.length > 0 && (
@@ -1151,3 +1265,94 @@ function BuyerSelect(props: {
   );
 }
 
+
+// Keep the name editable while the workspace's HubSpot and Instantly data arrives.
+function Audience(props: {
+  campaign: CampaignSetup;
+  options: Options | null;
+  error: string | null;
+  retry: () => void;
+  supplier: string;
+  setSupplier: (id: string) => void;
+  buyers: string[];
+  setBuyers: (ids: string[]) => void;
+  supplierName: (id: string) => string;
+  leadList: string;
+  setLeadList: (id: string) => void;
+}) {
+  const { campaign, options, error, retry } = props;
+  const waiting = !options && !error;
+  const empty = options?.hubspot_connected && (!options.suppliers.length || !options.buyers.length || !options.lead_lists.length);
+  const missing = options && !options.hubspot_connected;
+  const placeholder = (
+    <div className="gz-input audience-placeholder" aria-hidden="true">
+      {waiting ? <span className="sk"><span className="sk-bar" /></span> : "Unavailable"}
+    </div>
+  );
+
+  return (
+    <section className="audience" aria-label="Campaign audience">
+      <div className="audience-row">
+        <div>
+          <label htmlFor="campaign-name">Campaign name</label>
+          <p>Only your team sees this.</p>
+        </div>
+        <input
+          id="campaign-name"
+          className="gz-input"
+          placeholder="US spice importers, spring"
+          maxLength={200}
+          value={campaign.name}
+          onChange={(e) => campaign.setName(e.target.value)}
+        />
+      </div>
+      {waiting && <span role="status" className="sr-only">Getting your HubSpot lists</span>}
+      {(error || missing || empty) && (
+        <div className="notice notice-plain audience-notice" role="alert">
+          <span>
+            {error || (missing
+              ? <>Connect HubSpot in <a href="/settings" target="_blank" rel="noopener noreferrer">Settings</a> to select your audience.</>
+              : "Check that HubSpot has suppliers, buyers and a contact list. Then refresh the lists.")}
+          </span>
+          <button type="button" className="btn" onClick={retry}>Retry</button>
+        </div>
+      )}
+      <div className="audience-row">
+        <div>
+          <label htmlFor="b-supplier">Supplier</label>
+          <p>The company behind the offer.</p>
+        </div>
+        {options ? (
+          <select id="b-supplier" className="gz-input" value={props.supplier} disabled={!options.suppliers.length}
+            onChange={(e) => props.setSupplier(e.target.value)}>
+            <option value="">Choose a supplier</option>
+            {options.suppliers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        ) : placeholder}
+      </div>
+      <div className="audience-row">
+        <div>
+          <label htmlFor="b-buyers">Buyer companies</label>
+          <p>Choose buyers for the sample email.</p>
+        </div>
+        {options ? (
+          <BuyerSelect options={options.buyers} selected={props.buyers} onChange={props.setBuyers}
+            supplier={props.supplier} supplierName={props.supplierName} />
+        ) : placeholder}
+      </div>
+      <div className="audience-row">
+        <div>
+          <label htmlFor="b-leads">Contact list</label>
+          <p>This HubSpot list sets the recipients. Buyer selections don’t filter it.</p>
+        </div>
+        {options ? (
+          <select id="b-leads" className="gz-input" value={props.leadList} disabled={!options.lead_lists.length}
+            onChange={(e) => props.setLeadList(e.target.value)}>
+            <option value="">Choose a contact list</option>
+            {options.lead_lists.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        ) : placeholder}
+      </div>
+    </section>
+  );
+}

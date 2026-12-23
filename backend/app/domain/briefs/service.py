@@ -4,6 +4,7 @@ client sends is stored for the workspace."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import time
@@ -204,39 +205,9 @@ async def options(
             except JobFailed:
                 pass  # not connected: the page says so (HubSpot) or falls back to typing (Instantly)
         ai = resolve_ai_settings(await conn.fetchval("select settings from public.tenants") or {}, settings)
-    companies: list[dict[str, str]] = []
-    suppliers: list[dict[str, str]] = []
-    buyers: list[dict[str, Any]] = []
-    lists: list[dict[str, str]] = []
-    if "hubspot" in configs:
-        client = HubSpotClient(http, configs["hubspot"]["api_key"])
-        try:
-            companies, lists = await client.companies(), await client.contact_lists()
-            company_lists = await client.company_lists()
-            suppliers = await _by_list(client, companies, company_lists, "supplier")
-            buyers = await _by_list(client, companies, company_lists, "buyer")
-        except ProviderError as exc:
-            log.error("brief.hubspot_failed", status=exc.status, retryable=exc.retryable, error_code="hubspot_failed")
-            raise ServiceUnavailable(
-                "HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable"
-            ) from exc
-        try:
-            links = await client.associated_companies([b["id"] for b in buyers])
-            supplier_ids = {s["id"] for s in suppliers}
-            for buyer_id, ids in (await _suppliers_by_list(client, company_lists, suppliers)).items():
-                links[buyer_id] = links.get(buyer_id, set()) | ids
-            buyers = [{**b, "supplier_ids": sorted(links.get(b["id"], set()) & supplier_ids)} for b in buyers]
-        except ProviderError as exc:
-            # Labels only: the page still works without them.
-            log.warning("brief.hubspot_associations_failed", status=exc.status, error_code="hubspot_associations")
-    mailboxes: list[str] = []
-    if "instantly" in configs:
-        try:
-            accounts = await _accounts(http, tenant_id, configs["instantly"]["api_key"])
-            mailboxes = sorted(e for e, st in accounts.items() if st == 1)
-        except ProviderError as exc:
-            # The client can still type the mailbox, so this doesn't block the page.
-            log.warning("brief.instantly_failed", status=exc.status, error_code="instantly_accounts_failed")
+    (companies, suppliers, buyers, lists), mailboxes = await asyncio.gather(
+        _audience(http, configs.get("hubspot")), _mailboxes(http, tenant_id, configs.get("instantly"))
+    )
     result = BriefOptions(
         workspace=workspace,
         hubspot_connected="hubspot" in configs,
@@ -249,8 +220,53 @@ async def options(
         models=settings.allowed_models,
         default_model=ai.writing_model,
     )
-    _options_cache[tenant_id] = (time.monotonic(), result)
+    # A retry after connecting HubSpot or creating the first list must read the new data.
+    if suppliers and buyers and lists:
+        _options_cache[tenant_id] = (time.monotonic(), result)
     return result
+
+
+async def _audience(
+    http: httpx.AsyncClient, config: dict[str, Any] | None
+) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, Any]], list[dict[str, str]]]:
+    if config is None:
+        return [], [], [], []
+    client = HubSpotClient(http, config["api_key"])
+    try:
+        companies, lists, company_lists = await asyncio.gather(
+            client.companies(), client.contact_lists(), client.company_lists()
+        )
+        # Each membership is needed both to choose companies and to label buyers. Read it once per request.
+        memberships: dict[str, set[str]] = {}
+        suppliers = await _by_list(client, companies, company_lists, "supplier", memberships)
+        buyers = await _by_list(client, companies, company_lists, "buyer", memberships)
+    except ProviderError as exc:
+        log.error("brief.hubspot_failed", status=exc.status, retryable=exc.retryable, error_code="hubspot_failed")
+        raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
+
+    links = _suppliers_by_list(memberships, company_lists, suppliers)
+    try:
+        associations = await client.associated_companies([b["id"] for b in buyers])
+        for buyer_id, ids in associations.items():
+            links.setdefault(buyer_id, set()).update(ids)
+    except ProviderError as exc:
+        # The list names still provide labels if the optional associations request fails.
+        log.warning("brief.hubspot_associations_failed", status=exc.status, error_code="hubspot_associations")
+    supplier_ids = {s["id"] for s in suppliers}
+    labelled = [{**b, "supplier_ids": sorted(links.get(b["id"], set()) & supplier_ids)} for b in buyers]
+    return companies, suppliers, labelled, lists
+
+
+async def _mailboxes(http: httpx.AsyncClient, tenant_id: UUID, config: dict[str, Any] | None) -> list[str]:
+    if config is None:
+        return []
+    try:
+        accounts = await _accounts(http, tenant_id, config["api_key"])
+        return sorted(e for e, st in accounts.items() if st == 1)
+    except ProviderError as exc:
+        # The client can still type the mailbox.
+        log.warning("brief.instantly_failed", status=exc.status, error_code="instantly_accounts_failed")
+        return []
 
 
 async def _accounts(http: httpx.AsyncClient, tenant_id: UUID, api_key: str) -> dict[str, int]:
@@ -305,8 +321,8 @@ def supplier_key(name: str) -> str:
     return name.split("/")[0].strip().lower()
 
 
-async def _suppliers_by_list(
-    client: HubSpotClient, company_lists: list[dict[str, str]], suppliers: list[dict[str, str]]
+def _suppliers_by_list(
+    memberships: dict[str, set[str]], company_lists: list[dict[str, str]], suppliers: list[dict[str, str]]
 ) -> dict[str, set[str]]:
     """Buyer -> supplier from list names: "Foodea — U.S. Buyer Prospects" holds Foodea's buyers."""
     links: dict[str, set[str]] = {}
@@ -316,19 +332,28 @@ async def _suppliers_by_list(
             continue
         owners = {s["id"] for s in suppliers if (key := supplier_key(s["name"])) and name.startswith(key)}
         if owners:
-            for buyer_id in await client.list_member_ids(lst["id"]):
+            for buyer_id in memberships[lst["id"]]:
                 links.setdefault(buyer_id, set()).update(owners)
     return links
 
 
 async def _by_list(
-    client: HubSpotClient, companies: list[dict[str, str]], company_lists: list[dict[str, str]], word: str
+    client: HubSpotClient,
+    companies: list[dict[str, str]],
+    company_lists: list[dict[str, str]],
+    word: str,
+    memberships: dict[str, set[str]] | None = None,
 ) -> list[dict[str, str]]:
     """Companies in any company list whose name contains `word` (e.g. "US Supplier Prospect"); all if none."""
+    if memberships is None:
+        memberships = {}
     ids: set[str] = set()
     for lst in company_lists:
         if word in lst["name"].lower():
-            ids |= await client.list_member_ids(lst["id"])
+            key = lst["id"]
+            if key not in memberships:
+                memberships[key] = await client.list_member_ids(key)
+            ids |= memberships[key]
     return [c for c in companies if c["id"] in ids] if ids else companies
 
 

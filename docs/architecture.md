@@ -53,7 +53,7 @@ are in `CLAUDE.md`; this document describes how the parts fit together.
 | Members | `GET/POST /members`, `PATCH/DELETE /members/{user_id}` |
 | Integrations | `GET /integrations`, `PUT /integrations/{provider}`, `POST /integrations/{provider}/test`, `DELETE` |
 | Senders | CRUD `/sender-identities` |
-| Campaigns | CRUD `/campaigns`, `POST /campaigns/{id}/launch`, `/pause`, `GET /campaigns/{id}/stats` |
+| Campaigns | `POST /brief-submissions/{id}/campaign` (admin or owner), `GET /campaigns`, `GET/PATCH/DELETE /campaigns/{id}`, `POST /campaigns/{id}/launch`, `/pause`, `GET /campaigns/{id}/stats` |
 | Sequence | `GET/PUT /campaigns/{id}/steps` |
 | Leads | `POST /lead-imports` (CSV, 202), `GET /lead-imports/{id}`, `GET /lead-imports/{id}/duplicates`, `POST /lead-imports/{id}/duplicates/resolve`, `POST /campaigns/{id}/apollo-search` (202), `GET/PATCH/DELETE /leads/{id}` |
 | Generation | `POST /campaigns/{id}/generate` (202), `GET /generated-emails`, `PATCH /generated-emails/{id}`, `POST /generated-emails/{id}/approve` |
