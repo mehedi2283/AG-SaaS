@@ -17,7 +17,10 @@ dependencies = [
 ]
 
 [dependency-groups]
+dot = ["mcp>=1.30,<2"]
+
 dev = [
+  {include-group = "dot"},
   "pytest>=8.3",
   "anyio>=4.6",
   "psycopg[binary]>=3.2",

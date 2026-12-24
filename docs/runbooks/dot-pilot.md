@@ -1,0 +1,68 @@
+# Milestone A · Dot connection pilot
+
+**Local proof only.** The December 23 handoff calls for interactive and unattended access to be verified independently. No connection to Abbas's account has been established. The production app does not mount this service.
+
+## Current records and decisions
+
+| Screen | Existing source and writer | Pilot boundary |
+| --- | --- | --- |
+| Overview, Suppliers, Find buyers | HubSpot companies and lists, GaziAI buyer_searches with a supplier snapshot and JSON results | Keep CRM identifiers. Lists and names are hints, never authorization. No stable supplier match exists yet. |
+| Buyer database | GaziAI leads are unique by workspace, campaign and email | Use lead_id for this pilot only. Do not merge by email. Later link a verified company and supplier match, quarantine ambiguous identities and reconcile counts before cutover. |
+| Campaigns | GaziAI brief submissions, campaigns, campaign steps and lead messages. Instantly or HeyReach delivers | Selected sample companies currently do not restrict contact list delivery. Milestone C must intersect selections, apply suppression and invalidate approvals after changes. |
+| Replies | Provider callbacks feed webhook_events and replies. GaziAI maintains classification and draft state | Show inbox metadata and individual inbound excerpts. No sending, drafts, pricing, exports or provider keys. |
+| Reports and assistant | Campaign reports and predefined workspace queries | No reliable supplier opportunity value, RFQ owner, task due date, sync timestamp or stage history. Leave unavailable until modeled. |
+
+Current roles are owner, admin, member and viewer. Only an active owner of an active tenant can query this pilot. No impersonation. Review manager and operator permissions before expanding. The OAuth issuer must bind the authenticated user to their own immutable GaziAI user UUID and selected membership. Each read checks that membership through app.has_role and existing row policies.
+
+## Provider checks before staging
+
+- Confirm HubSpot company, contact, association and list read permissions with a test account. Company and list creation are separate write paths outside this pilot. Agree on deal field ownership before enabling sync.
+- Verify Instantly campaign and reply access and webhook reconciliation with controlled recipients. Check HeyReach and Calendly only for enrolled channels. Never launch from Dot.
+- Apollo email reveal consumes credits. OpenAI research and generation consume the platform allowance. Verify actual quotas, plan costs, storage rights and unit rates with the account owner before a paid test. The MCP queries use database reads only. No live provider access or pricing was verified.
+
+## Reproduce locally
+
+Use a disposable PostgreSQL 16 cluster with a login that can create databases and roles. Set GAZI_TEST_DSN in the local environment. From backend run:
+
+```sh
+uv sync --frozen
+uv run pytest tests/api/test_dot.py -q
+uv run pytest -q
+uv run ruff check app tests
+uv run mypy app
+```
+
+The test drives MCP initialization, discovery and tools over HTTP in process with a simulated introspection endpoint and two real database tenants. It checks foreign and missing leads, owner restrictions, invalid audience, wrong client, expired and revoked grants. It does not exercise a browser sign-in, public TLS or scheduling.
+
+## Staging requirements
+
+Deploy separately from the API. Use a disposable staging database and a dedicated NOINHERIT login with only authenticated role membership, no superuser or RLS bypass privileges. The pool requests read-only transactions. Inject these variables through the staging secret manager.
+
+| Variable | Value |
+| --- | --- |
+| DOT_DATABASE_URL | Restricted staging connection string |
+| DOT_RESOURCE | Public HTTPS URL on a dedicated host ending in /mcp, standard port |
+| DOT_APP_URL | Staging frontend HTTPS origin for reply links |
+| DOT_ISSUER | Trusted OAuth issuer without a trailing slash |
+| DOT_CLIENT_ID | Registered pilot client ID |
+| DOT_INTROSPECTION_URL | Trusted issuer's HTTPS token introspection endpoint |
+| DOT_INTROSPECTION_ID, DOT_INTROSPECTION_SECRET | Resource server credentials for HTTP Basic introspection |
+
+The issuer must support the account's authorization flow and return active, sub, tenant_id, iss, aud (the exact resource URL), exp, client_id and scope containing gazi.read. Require trusted server-issued claims. Never forward production Supabase session tokens. Validate provider compatibility before enabling access.
+
+```sh
+uv run --frozen --no-dev --group dot uvicorn app.dot:create_app --factory --host 127.0.0.1 --port 8111 --no-access-log
+```
+
+Terminate TLS on the same machine. Proxy /mcp and the SDK's /.well-known/ protected resource metadata paths, preserving the public Host and Authorization. Disable body and credential logging. Reject direct database and loopback access from outside. Confirm unauthenticated requests return 401 and discovery points to the intended issuer. Stop the separate service and revoke the client to roll back.
+
+## Acceptance log
+
+| Check | Evidence or remaining work |
+| --- | --- |
+| Local read isolation | Passed with synthetic records. Foreign lead and unknown ID yield the same tool error. Unsupported supplier filters fail closed. |
+| Interactive | Pending. Record account plan, scopes and timestamp. Authorize inside Abbas's Dot, list activity, open one lead and compare reply links with staging. Revoke and repeat. |
+| Unattended | Pending. Close dashboard, schedule a read, verify returned IDs and record timestamp independently of interactive results. |
+| Replay and fallback | Pending Milestone D. Replay one RFQ twice and verify one attention item and one delivery. If scheduling fails, use a backend worker with durable event cursors and an opt-in digest. No delivery is active. |
+
+The pilot pages current replies by receipt timestamp and ID. Late arrivals can fall behind a cursor. Do not use this for notifications. Buyer history returns at most 20 inbound excerpts of 1,000 characters each. Attention items are the oldest 50 waiting replies. Supplier evidence, tasks and durable activity events require later schema work.

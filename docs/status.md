@@ -262,3 +262,7 @@ the workflow code and must be checked against a real event before the reply pipe
 - Left out on purpose: the old app's sender location/address fields (nothing uses them).
 - Still open from earlier: rotate the exposed KEK/OpenAI key; SendGrid; live Stripe; real end-to-end
   Instantly/HeyReach runs (see "Before going live").
+
+## Dot connection pilot (2026-12-24)
+
+See [Milestone A inventory and local proof](runbooks/dot-pilot.md). Separate read-only MCP service, simulated OAuth and real PostgreSQL isolation tests. Staging authorization and closed-dashboard verification remain open.
