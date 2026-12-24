@@ -39,3 +39,5 @@ infra/supabase/.branches/
 
 # Next.js generated
 frontend/next-env.d.ts
+
+!infra/.env.dot.example

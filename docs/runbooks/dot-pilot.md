@@ -41,7 +41,7 @@ Deploy separately from the API. Use a disposable staging database and a dedicate
 | Variable | Value |
 | --- | --- |
 | DOT_DATABASE_URL | Restricted staging connection string |
-| DOT_RESOURCE | Public HTTPS URL on a dedicated host ending in /mcp, standard port |
+| DOT_RESOURCE | Public HTTPS URL on the existing dashboard domain ending in /mcp, standard port |
 | DOT_APP_URL | Staging frontend HTTPS origin for reply links |
 | DOT_ISSUER | Trusted OAuth issuer without a trailing slash |
 | DOT_CLIENT_ID | Registered pilot client ID |
@@ -66,3 +66,36 @@ Terminate TLS on the same machine. Proxy /mcp and the SDK's /.well-known/ protec
 | Replay and fallback | Pending Milestone D. Replay one RFQ twice and verify one attention item and one delivery. If scheduling fails, use a backend worker with durable event cursors and an opt-in digest. No delivery is active. |
 
 The pilot pages current replies by receipt timestamp and ID. Late arrivals can fall behind a cursor. Do not use this for notifications. Buyer history returns at most 20 inbound excerpts of 1,000 characters each. Attention items are the oldest 50 waiting replies. Supplier evidence, tasks and durable activity events require later schema work.
+
+## Same-host container rollout
+
+Production check on December 24 found that Supabase returned feature_disabled at
+/auth/v1/.well-known/oauth-authorization-server. Its public JWKS contained no signing keys.
+The current verifier requires token introspection. Supabase's OpenID discovery document
+does not advertise an introspection endpoint. Do not point the verifier at the userinfo
+endpoint or give this container the shared JWT signing secret.
+
+Before connecting Supabase, follow [self-hosted OAuth setup](https://supabase.com/docs/guides/self-hosting/self-hosted-oauth-server)
+in staging. Verify asymmetric signing, consent, client registration and resource-specific
+audience. A Supabase JWT adapter must check issuer, audience, approved client, owner
+membership and revocation on every call. Ensure a Dot token cannot be reused by the main
+API or Supabase data services. Test existing sign-in and session refresh before promotion.
+Enabling OAuth alone will not satisfy the pilot's introspection contract.
+
+For an issuer meeting the verifier contract, run the following on the host after staging checks.
+
+1. Check available memory, disk, CPU and the actual Supabase Docker network. Copy
+   infra/.env.dot.example to infra/.env.dot and fill the non-secret settings.
+   Put the two secret values in infra/secrets/dot_database_url and
+   infra/secrets/dot_introspection_secret. Grant read access to container UID 10001
+   without making the files world-readable. Keep all three runtime files out of Git.
+2. Run `bash infra/dot.sh check` then `bash infra/dot.sh start`. Compose builds a
+   separate gazi-dot project and publishes only 127.0.0.1:8111. The metadata health
+   check verifies startup, not successful sign-in.
+3. Include infra/nginx/dot.host.conf by absolute path inside the existing HTTPS
+   server block for GAZI_DOMAIN. Use `nginx -t && systemctl reload nginx`.
+   Verify the exact metadata path returns JSON for the public /mcp resource.
+   Verify an anonymous /mcp request returns 401 with a discovery challenge.
+   Recheck /healthz and /overview, then run the interactive and unattended checks above.
+4. To roll back, remove the include, validate and reload Nginx, revoke the grant
+   and run `bash infra/dot.sh stop`. The ordinary main deployment does not start Dot.

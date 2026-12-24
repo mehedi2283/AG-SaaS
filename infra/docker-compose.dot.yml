@@ -1,0 +1,36 @@
+# Independent project on the existing host. Do not inherit API or worker secrets.
+name: gazi-dot
+services:
+  dot:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.dot
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    cpus: 0.50
+    pids_limit: 64
+    ports: ["127.0.0.1:8111:8111"]
+    networks: [supabase]
+    environment:
+      DOT_RESOURCE: https://${GAZI_DOMAIN:?set GAZI_DOMAIN}/mcp
+      DOT_APP_URL: https://${GAZI_DOMAIN}
+      DOT_ISSUER: ${DOT_ISSUER:?set DOT_ISSUER}
+      DOT_CLIENT_ID: ${DOT_CLIENT_ID:?set DOT_CLIENT_ID}
+      DOT_INTROSPECTION_URL: ${DOT_INTROSPECTION_URL:?set DOT_INTROSPECTION_URL}
+      DOT_INTROSPECTION_ID: ${DOT_INTROSPECTION_ID:?set DOT_INTROSPECTION_ID}
+    secrets: [dot_database_url, dot_introspection_secret]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8111/.well-known/oauth-protected-resource/mcp', headers={'Host':'${GAZI_DOMAIN}'}),timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+secrets:
+  dot_database_url: {file: ./secrets/dot_database_url}
+  dot_introspection_secret: {file: ./secrets/dot_introspection_secret}
+networks:
+  supabase:
+    external: true
+    name: ${SUPABASE_NETWORK:-supabase_default}

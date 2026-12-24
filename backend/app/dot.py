@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -29,7 +30,9 @@ READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=F
 
 
 class Config(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="DOT_")
+    model_config = SettingsConfigDict(
+        env_prefix="DOT_", secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None
+    )
     database_url: SecretStr
     issuer: Https
     introspection_url: Https
