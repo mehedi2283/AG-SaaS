@@ -35,7 +35,7 @@ export default function SignInPage() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session) router.replace("/overview");
+      if (data.session) router.replace(new URLSearchParams(window.location.search).get("next") === "dot" ? "/settings#dot" : "/overview");
     });
   }, [router]);
 
@@ -60,7 +60,7 @@ export default function SignInPage() {
       setError("Check your inbox to confirm your email, then sign in.");
       return;
     }
-    router.replace("/overview");
+    router.replace(new URLSearchParams(window.location.search).get("next") === "dot" ? "/settings#dot" : "/overview");
   }
 
   const isSignIn = mode === "sign-in";

@@ -1,6 +1,40 @@
+# Dot owner authorization
+
+The active configuration uses docker-compose.dot-auth.yml with app.dot_service and
+infra/nginx/dot.auth.conf on localhost port 8112. The earlier designs below remain
+for reference. Do not run the old introspection configuration for this deployment.
+
+ChatGPT discovers /mcp, then /.well-known/oauth-protected-resource/mcp and
+/.well-known/oauth-authorization-server/dot-oauth. The SDK registers a client with
+one HTTPS chatgpt.com/connector/oauth/{callback_id} return URL. It requires the exact
+MCP resource, S256 PKCE, state and gazi.read. The browser gets a ten-minute HttpOnly
+consent cookie. Settings verifies the existing Supabase session through /api/v1/me.
+Only an active owner can accept, decline or revoke access. Impersonation is excluded.
+The active workspace is checked again on approval. Codes last 90 seconds. Access
+tokens last 15 minutes and rotating refresh tokens expire 30 days from authorization.
+One connection per owner per workspace is allowed. A new approval replaces it.
+
+The login is a NOINHERIT member of gazi_dot_reader only. It has no API role.
+Queries use read-only transactions with column grants, live membership checks and
+row-level security. No Supabase signing secret is shared. Isolate infra/dot-data
+and infra/secrets outside Git. Store the dedicated login DSN and Fernet key in
+dot_database_url and dot_encryption_key under infra/secrets. Keep the SQLite
+volume and key together for backups. Use a single container and one worker.
+
+Run with GAZI_DOMAIN set to the dashboard host and docker compose -f
+infra/docker-compose.dot-auth.yml up -d --build --wait. In the HTTPS server block
+replace the locked include with dot.auth.conf. Validate and reload Nginx. Expect
+401 without authorization and 200 for each metadata endpoint. To roll back, restart
+the locked project, restore its include and reload Nginx before stopping the auth service.
+The separate Dot project needs its own rebuild on updates.
+
+Live acceptance still requires the owner's ChatGPT account. Connect the MCP URL with
+OAuth, approve the named workspace, inspect a known lead and revoke. Test scheduled
+access separately before enabling any alerts. The legacy runbook follows.
+
 # Milestone A · Dot connection pilot
 
-**Local proof only.** The December 23 handoff calls for interactive and unattended access to be verified independently. No connection to Abbas's account has been established. The production app does not mount this service.
+**Original local proof.** The December 23 handoff calls for interactive and unattended access to be verified independently. No connection to Abbas's account has been established. The production app does not mount this service.
 
 ## Current records and decisions
 

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 import asyncpg
@@ -132,6 +132,13 @@ def build(config: Config, pool: asyncpg.Pool, http: httpx.AsyncClient) -> FastMC
         ),
     )
 
+    register_tools(server, pool, base)
+    return server
+
+
+def register_tools(server: FastMCP, pool: asyncpg.Pool, base: str, *, restricted: bool = False) -> None:
+    read = restricted_reader if restricted else reader
+
     def item(row: asyncpg.Record) -> dict[str, Any]:
         return {**dict(row), "record_url": f"{base}/replies?reply={row['id']}"}
 
@@ -148,7 +155,7 @@ def build(config: Config, pool: asyncpg.Pool, http: httpx.AsyncClient) -> FastMC
             if stamp.tzinfo is None:
                 raise ValueError("Cursor needs timezone")
             key = UUID(raw)
-        async with reader(pool) as conn:
+        async with read(pool) as conn:
             rows = await conn.fetch(
                 """
                 select id, received_at, lead_id, campaign_id, intent, status from public.replies
@@ -171,7 +178,7 @@ def build(config: Config, pool: asyncpg.Pool, http: httpx.AsyncClient) -> FastMC
     @server.tool(annotations=READ)
     async def get_buyer_history(lead_id: UUID) -> dict[str, Any]:
         """Recent replies for one campaign lead. Supplier matches and task history are unavailable."""
-        async with reader(pool) as conn:
+        async with read(pool) as conn:
             lead = await conn.fetchrow("select id, company, campaign_id, status from public.leads where id=$1", lead_id)
             if not lead:
                 raise ValueError("Record unavailable")
@@ -193,7 +200,7 @@ def build(config: Config, pool: asyncpg.Pool, http: httpx.AsyncClient) -> FastMC
     async def get_attention_items(as_of: AwareDatetime | None = None, supplier_id: None = None) -> dict[str, Any]:
         """Current waiting inbox with optional receipt cutoff. Workspace only, up to 50 items."""
         cutoff = as_of or datetime.now(UTC)
-        async with reader(pool) as conn:
+        async with read(pool) as conn:
             rows = await conn.fetch(
                 """
                 select id,lead_id,campaign_id,received_at,intent,status from public.replies
@@ -208,7 +215,21 @@ def build(config: Config, pool: asyncpg.Pool, http: httpx.AsyncClient) -> FastMC
             "has_more": len(rows) > 50,
         }
 
-    return server
+
+@asynccontextmanager
+async def restricted_reader(pool: asyncpg.Pool) -> AsyncIterator[asyncpg.Connection]:
+    import json
+
+    token = get_access_token()
+    if not token or not token.claims or SCOPE not in token.scopes:
+        raise ValueError("Access denied")
+    claims = {k: str(UUID(token.claims[k])) for k in ("sub", "tenant_id")}
+    async with pool.acquire() as conn, conn.transaction(readonly=True):
+        await conn.execute("set local role gazi_dot_reader")
+        await conn.execute("select set_config('request.jwt.claims',$1,true)", json.dumps(claims))
+        if not await conn.fetchval("select app.has_role('owner')"):
+            raise ValueError("Access denied")
+        yield cast(asyncpg.Connection, conn)
 
 
 def create_app(*, transport: httpx.AsyncBaseTransport | None = None) -> Any:

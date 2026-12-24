@@ -117,7 +117,7 @@ export function WorkspaceProvider({
     let cancelled = false;
     supabase.auth.getSession().then(({ data }: { data: { session: Session | null } }) => {
       if (cancelled) return;
-      if (!data.session) router.replace("/sign-in");
+      if (!data.session) router.replace(window.location.hash === "#dot" ? "/sign-in?next=dot" : "/sign-in");
       else void load();
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {

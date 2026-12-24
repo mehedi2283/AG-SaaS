@@ -41,3 +41,4 @@ infra/supabase/.branches/
 frontend/next-env.d.ts
 
 !infra/.env.dot.example
+infra/dot-data/

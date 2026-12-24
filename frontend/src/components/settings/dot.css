@@ -28,3 +28,8 @@
   .dot-line { gap: 8px; }
   .dot-note { padding: 12px; gap: 8px; }
 }
+.dot-badge[data-connected="true"] { background: #e7f7ef; color: #126546; }
+.dot-consent { padding: 18px; background: #fbfaff; border: 1px solid #d7cafa; border-radius: 10px; margin-top: 20px; }
+.dot-consent p { margin-top: 10px; line-height: 1.55; }
+.dot-consent .dot-test, .dot-note .btn { margin-top: 14px; }
+.dot-result[data-state="authorization"] { color: #087450; }
