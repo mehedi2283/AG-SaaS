@@ -35,7 +35,7 @@ export default function SignInPage() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session) router.replace("/replies");
+      if (data.session) router.replace("/overview");
     });
   }, [router]);
 
@@ -60,7 +60,7 @@ export default function SignInPage() {
       setError("Check your inbox to confirm your email, then sign in.");
       return;
     }
-    router.replace("/replies");
+    router.replace("/overview");
   }
 
   const isSignIn = mode === "sign-in";

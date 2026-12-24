@@ -1,10 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+
+import { Icon } from "@/components/Icon";
+import { SkeletonRows } from "@/components/Skeleton";
 
 import { api, apiStream, errorMessage, type Intent, type Reply, type ReplyPage } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
+import { useInbox } from "@/lib/workspace-data";
 
 type View = "waiting" | "scheduled" | "sent" | "all";
 
@@ -35,74 +40,104 @@ function when(iso: string): string {
 }
 
 export default function RepliesPage() {
-  const { toast } = useWorkspace();
+  return (
+    <div className="page page-wide">
+      <header className="page-head">
+        <div>
+          <h1 className="title">Replies</h1>
+          <p className="lede">Review buyer messages, check their intent and approve suggested replies.</p>
+        </div>
+        <Link href="/campaigns" className="btn"><Icon name="campaign" />Campaigns</Link>
+      </header>
+      <Suspense fallback={<SkeletonRows />}><RepliesDesk /></Suspense>
+    </div>
+  );
+}
+
+function RepliesDesk() {
+  const requested = useSearchParams().get("reply");
   const [view, setView] = useState<View>("waiting");
   const [page, setPage] = useState<ReplyPage | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(requested);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
+  const { refresh: refreshInbox } = useInbox();
 
   const load = useCallback(async () => {
+    const id = ++request.current;
     try {
       const next = await api<ReplyPage>(`/v1/replies?view=${view}&limit=100`);
+      if (id !== request.current) return;
+      setError(null);
       setPage(next);
       setSelected((current) => (current && next.items.some((r) => r.id === current) ? current : next.items[0]?.id ?? null));
     } catch (e) {
-      toast(errorMessage(e), "error");
+      if (id === request.current) setError(errorMessage(e));
     }
-  }, [view, toast]);
+  }, [view]);
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 20_000); // new replies arrive by webhook
+    const timer = window.setInterval(() => void load(), 20_000);
     return () => window.clearInterval(timer);
   }, [load]);
 
-  const reply = page?.items.find((r) => r.id === selected) ?? null;
+  const reply = page?.items.find((r) => r.id === selected);
+  const hasItems = Boolean(page?.items.length);
+  const empty = {
+    waiting: ["You’re all caught up", "Buyer messages that need your review will appear here."],
+    scheduled: ["No replies scheduled", "Replies waiting for their send time will appear here."],
+    sent: ["No sent replies yet", "Review your responses here after they’re sent."],
+    all: ["No messages yet", "Buyer conversations will appear here when someone replies to a campaign."],
+  }[view];
 
   return (
-    <div className="desk">
+    <div className={`desk${hasItems ? "" : " desk-single"}`}>
       <aside className="desk-list" aria-label="Replies">
-        <header className="desk-head">
-          <h1 className="title">Replies</h1>
-          <div className="tabs tabs-compact" role="tablist">
-            {VIEWS.map((v) => (
-              <button key={v.key} role="tab" type="button" className="tab" aria-selected={view === v.key} onClick={() => setView(v.key)}>
-                {v.label}
-                {v.key === "waiting" && page && page.waiting > 0 && <span className="tab-count num">{page.waiting}</span>}
-              </button>
-            ))}
-          </div>
-        </header>
-        {page && page.items.length === 0 && (
+        <div className="tabs tabs-compact" role="tablist" aria-label="Filter replies">
+          {VIEWS.map((v) => (
+            <button key={v.key} role="tab" type="button" className="tab" aria-selected={view === v.key} onClick={() => {
+              if (v.key === view) return;
+              setSelected(null);
+              setPage(null);
+              setError(null);
+              setView(v.key);
+            }}>
+              {v.label}
+              {v.key === "waiting" && page && page.waiting > 0 && <span className="tab-count num">{page.waiting}</span>}
+            </button>
+          ))}
+        </div>
+        {error && <p className="notice notice-error">{error} <button className="link-button" onClick={() => void load()}>Try again</button></p>}
+        {!page && !error && <SkeletonRows rows={3} />}
+        {page && !hasItems && (
           <div className="desk-empty">
-            <p className="letter">{view === "waiting" ? "Nothing to answer right now." : "Nothing here yet."}</p>
-            <p className="muted small">
-              Replies from buyers arrive here within a minute. Gazi sorts each one and drafts an answer for you.
-            </p>
+            <span className="icon-tile"><Icon name="inbox" size={22} /></span>
+            <h2 className="section-title">{empty[0]}</h2>
+            <p className="muted">{empty[1]}</p>
+            {view === "waiting" && <button type="button" className="btn" onClick={() => { setPage(null); setView("all"); }}>View all replies</button>}
           </div>
         )}
         <ul className="reply-list">
           {page?.items.map((r) => (
             <li key={r.id}>
-              <button
-                type="button"
-                className="reply-item"
-                aria-current={r.id === selected}
-                onClick={() => setSelected(r.id)}
-              >
+              <button type="button" className="reply-item" aria-current={r.id === selected} onClick={() => setSelected(r.id)}>
                 <span className="reply-item-top">
-                  <span className="row-name">{r.lead_name ?? r.lead_email ?? "Unknown sender"}</span>
-                  <span className="muted small num">{when(r.received_at)}</span>
+                  <strong>{r.lead_company || r.lead_name || r.lead_email || "Unknown sender"}</strong>
+                  <time dateTime={r.received_at} className="num">{when(r.received_at)}</time>
                 </span>
-                {r.intent && <span className={`intent intent-${r.intent}`}>{INTENT_LABEL[r.intent]}</span>}
                 <span className="reply-snippet">{(r.inbound_body ?? "").slice(0, 120)}</span>
+                {r.intent && <span className="badge">{INTENT_LABEL[r.intent]}</span>}
               </button>
             </li>
           ))}
         </ul>
       </aside>
-      <section className="desk-thread" aria-live="polite">
-        {reply ? <Thread key={reply.id} reply={reply} onChanged={load} /> : page && page.items.length > 0 && <p className="muted">Choose a reply.</p>}
-      </section>
+      {reply && (
+        <section className="desk-thread" aria-label="Conversation">
+          <Thread key={reply.id} reply={reply} onChanged={async () => { await load(); refreshInbox(); }} />
+        </section>
+      )}
     </div>
   );
 }
@@ -202,14 +237,13 @@ function Thread({ reply, onChanged }: { reply: Reply; onChanged: () => Promise<v
         <div>
           <h2 className="section-title">{reply.lead_name ?? reply.lead_email ?? "Unknown sender"}</h2>
           <p className="muted small">
-            {[reply.lead_company, reply.lead_email, reply.campaign_name && `from ${reply.campaign_name}`].filter(Boolean).join(", ")}
+            {[reply.lead_company, reply.lead_name && reply.lead_email].filter(Boolean).join(" · ")}
           </p>
+          {reply.campaign_id && <Link href={`/campaigns/${reply.campaign_id}`} className="text-link">
+            {reply.campaign_name ?? "View campaign"}
+          </Link>}
         </div>
-        {reply.lead_id && reply.campaign_id && (
-          <Link href={`/campaigns/${reply.campaign_id}`} className="btn btn-quiet">
-            Campaign
-          </Link>
-        )}
+        {reply.intent && <span className={`badge intent-${reply.intent}`}>{INTENT_LABEL[reply.intent]}</span>}
       </header>
 
       {reply.our_message && (
@@ -222,7 +256,7 @@ function Thread({ reply, onChanged }: { reply: Reply; onChanged: () => Promise<v
       )}
 
       <div className="theirs">
-        <p className="muted small">They wrote, {new Date(reply.received_at).toLocaleString()}</p>
+        <p className="muted small">Received {new Date(reply.received_at).toLocaleString()}</p>
         <p className="letter">{reply.inbound_body}</p>
         {reply.rationale && (
           <p className="muted small">
@@ -241,8 +275,10 @@ function Thread({ reply, onChanged }: { reply: Reply; onChanged: () => Promise<v
         <p className="notice notice-plain">Dismissed. Nothing was sent.</p>
       ) : (
         <div className="draft">
-          <label className="muted small" htmlFor="draft">
-            {reply.status === "drafted" ? "Scheduled to send" : "Your reply"}
+          <label className="draft-label" htmlFor="draft">
+            {reply.draft_body && <Icon name="sparkles" />}
+            {reply.status === "drafted" ? "Scheduled to send" : reply.draft_body ? "Suggested reply" : "Your reply"}
+            {editable && reply.draft_body && <span>Review before sending</span>}
           </label>
           {reply.draft_body == null && reply.status !== "drafted" && (
             <p className="muted small">

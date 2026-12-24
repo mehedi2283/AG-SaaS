@@ -1,42 +1,43 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 
+import { Icon } from "@/components/Icon";
+import { SkeletonRows } from "@/components/Skeleton";
 import { LeadsTable } from "@/components/leads/LeadsTable";
-import { api, errorMessage, type Campaign } from "@/lib/api";
+import type { Campaign } from "@/lib/api";
+import { useWorkspaceData } from "@/lib/workspace-data";
 import { useWorkspace } from "@/lib/workspace";
 
 export default function LeadsPage() {
-  const { toast, can } = useWorkspace();
-  const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
-
-  useEffect(() => {
-    api<Campaign[]>("/v1/campaigns")
-      .then(setCampaigns)
-      .catch((e) => toast(errorMessage(e), "error"));
-  }, [toast]);
-
+  const { can } = useWorkspace();
+  const { data: campaigns, error, refresh } = useWorkspaceData<Campaign[]>("/v1/campaigns");
   const pending = campaigns?.filter((c) => c.counts.pending_duplicates > 0) ?? [];
 
   return (
     <div className="page page-wide">
       <header className="page-head">
         <div>
-          <h1 className="title">Leads</h1>
-          <p className="lede">Every buyer in your workspace. Import new ones from a campaign.</p>
+          <h1 className="title">Buyer database</h1>
+          <p className="lede">Search contacts across campaigns and check who can receive outreach.</p>
         </div>
+        <Link href="/buyers" className="btn btn-primary"><Icon name="search" />{can("member") ? "Find buyers" : "View searches"}</Link>
       </header>
+
+      {error && <p className="notice notice-error">{error} <button className="link-button" onClick={refresh}>Try again</button></p>}
+      {!campaigns && !error && <SkeletonRows rows={3} />}
 
       {campaigns && campaigns.length === 0 && (
         <section className="empty">
-          <p className="letter">Buyers belong to a campaign.</p>
+          <span className="icon-tile"><Icon name="buyers" size={22} /></span>
+          <h2>No campaign contacts yet</h2>
           {can("admin") ? (
-            <div className="actions">
-              <Link href="/campaigns/new" className="btn btn-primary">
-                New campaign
-              </Link>
-            </div>
+            <>
+              <p className="muted">Create a campaign to import your first buyers.</p>
+              <Link href="/campaigns/new" className="btn btn-primary">New campaign</Link>
+            </>
           ) : (
             <p className="muted">Ask an owner or admin to create the first campaign.</p>
           )}
@@ -56,7 +57,16 @@ export default function LeadsPage() {
         </p>
       )}
 
-      {campaigns && campaigns.length > 0 && <LeadsTable campaigns={campaigns} />}
+      {campaigns && campaigns.length > 0 && (
+        <div className="panel">
+          <Suspense fallback={<SkeletonRows />}><Directory campaigns={campaigns} /></Suspense>
+        </div>
+      )}
     </div>
   );
+}
+
+function Directory({ campaigns }: { campaigns: Campaign[] }) {
+  const query = useSearchParams().get("q")?.slice(0, 200) ?? "";
+  return <LeadsTable campaigns={campaigns} key={query} initialQuery={query} />;
 }

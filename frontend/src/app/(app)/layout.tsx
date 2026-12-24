@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 
+import "./workspace.css";
+
 import { Shell } from "@/components/Shell";
 import { WorkspaceForm } from "@/components/WorkspaceForm";
 import { WorkspaceProvider } from "@/lib/workspace";

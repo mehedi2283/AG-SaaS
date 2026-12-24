@@ -14,15 +14,17 @@ export function LeadsTable({
   campaignId,
   campaigns,
   refreshKey = 0,
+  initialQuery = "",
 }: {
   campaignId?: string;
   campaigns?: Campaign[];
   refreshKey?: number;
+  initialQuery?: string;
 }) {
   const { can, toast } = useWorkspace();
   const [page, setPage] = useState<LeadPage | null>(null);
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
+  const [q, setQ] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
   const [status, setStatus] = useState("");
   const [campaign, setCampaign] = useState(campaignId ?? "");
   const [offset, setOffset] = useState(0);
@@ -73,7 +75,8 @@ export function LeadsTable({
           className="input"
           type="search"
           placeholder="Search name, email or company"
-          aria-label="Search leads"
+          aria-label="Search buyers"
+          maxLength={200}
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -113,10 +116,10 @@ export function LeadsTable({
         </select>
       </div>
 
-      {page && page.items.length === 0 && <p className="muted" style={{ marginTop: 20 }}>No leads match.</p>}
+      {page && page.items.length === 0 && <p className="muted" style={{ marginTop: 20 }}>{query || status || (!campaignId && campaign) ? "No matching buyers. Try a different name or filter." : "No contacts yet. Import buyers from a campaign to see them here."}</p>}
       {page && page.items.length > 0 && (
         <>
-          <table className="table" style={{ marginTop: 16 }}>
+          <table className="table record-table lead-table" style={{ marginTop: 16 }}>
             <thead>
               <tr>
                 <th>Buyer</th>
@@ -138,12 +141,12 @@ export function LeadsTable({
                         {lead.title ? `${name ? ", " : ""}${lead.title}` : ""}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Company">
                       {lead.company ?? <span className="muted">Unknown</span>}
                       {lead.company_size != null && <span className="row-desc num">{lead.company_size} people</span>}
                     </td>
-                    {!campaignId && <td>{names.get(lead.campaign_id) ?? ""}</td>}
-                    <td>{LEAD_STATUS_LABEL[lead.status] ?? lead.status}</td>
+                    {!campaignId && <td data-label="Campaign">{names.get(lead.campaign_id) ?? ""}</td>}
+                    <td data-label="Status"><span className="badge">{LEAD_STATUS_LABEL[lead.status] ?? lead.status}</span></td>
                     <td className="right">
                       {can("member") &&
                         (lead.status === "do_not_contact" ? (

@@ -4,7 +4,7 @@ Read this first in a new session, after `CLAUDE.md`. It holds what the first bui
 in the code: where things stand, what was found in the old n8n setup, open questions and the owner's
 preferences. Update it at the end of each session.
 
-Last updated 2026-12-23 (campaign setup and delivery).
+Last updated 2026-12-24 (workspace design and navigation).
 
 ## Where things stand
 
@@ -42,7 +42,7 @@ approve pushing to `main`).
 | Signed-in app redesign 2026-12-19: shared tokens moved to Gazi navy (#16213e) for text and actions, the Gazi AI brand purple (#a234fd, from the logo) for focus and the current-page marker; the logo mark (src/components/GaziLogo.tsx, favicon src/app/icon.svg); navy sidebar with a saffron dot on the current page; larger page titles; navy sign-in panel; phone top bar fixed (it overflowed). Page logic unchanged | Done | Browser-checked replies, campaigns, sign-in on desktop and phone with a faked API |
 | Campaign builder in the old Gazi app's style (owner request 2026-12-19, from github.com/mehedi2283/gazi): tabs Basics (channel, stop on reply / open / link tracking tiles sent to Instantly, campaign owner company / creator / client email) · Schedule (day tiles) · Sender profile (pick or create a sender inline, offer, per-campaign Calendly link + token, links, banner, reports) · Sequence (per-step waits + launch preview) · Leads (Apollo search or CSV, started right after create). Per-campaign Calendly is envelope-encrypted (`campaigns.calendly_ciphertext`, admins only, hidden from `authenticated` by column grants) and replaces the workspace link in that campaign's replies. Migration 202612190002. Next: an Example email tab (the client-page writer) | Done | 433 tests (builder fields, encrypted Calendly, member 403, RLS column test, tracking in the Instantly payload); browser-checked with a faked API |
 | Campaign Example email tab (owner request 2026-12-19): the client-page writer inside each campaign (`POST /v1/campaigns/{id}/example/stream`, same events, guards, retry and usage logging as the client page; usage ref_table `campaigns`), written from the campaign's offer and sender for one of its buyers or a typical one; versions, numbered changes, final email + preview; saved as `example_instructions` / `example_email` / `example_versions` (migration 202612190003). Generation follows them (`email_step` v5 adds the client's instructions and approved example) | Done | 434 tests (stream happy path, usage ref, viewer 403, other workspace 404, generation prompt carries the example); browser-checked with a faked API |
-| Screens | Built | Each page compiles on the dev server; **not yet clicked through in a browser** |
+| Workspace design and navigation (2026-12-24) | Implemented locally | Production frontend build and browser walkthroughs with simulated API responses. See item 10 below. |
 
 ## Before going live
 
@@ -236,6 +236,22 @@ the workflow code and must be checked against a real event before the reply pipe
      The normal CSV import handles HubSpot contacts and duplicate review. Launch is a separate action.
    - Checked with 437 backend tests on disposable PostgreSQL 16, Ruff, mypy, frontend lint, types, production
      build and browser walkthroughs with simulated responses (including failure, retry and saved answers).
+
+10. Workspace design and navigation (2026-12-24)
+   - The default signed-in page is /overview. The shared workspace uses a navy sidebar, compact mobile
+     drawer, workspace search, reply count and violet actions. Public campaign setup retains seven steps.
+   - /suppliers reads the existing HubSpot options. Choosing a supplier in the directory or overview
+     preselects it on /buyers. The selection applies to new research. Campaign and reply metrics remain
+     workspace-wide. The Buyer database uses /leads and its existing contact filters.
+   - Buyer priority and evidence come from one selected completed search among the 50 most recent searches.
+     The overview chart compares up to six recent campaigns with buyers in sequence. It uses the existing
+     pushed and replied buyer counts. /reports links to each campaign's weekly Reports tab.
+   - /assistant offers a fixed set of read-only questions with links back to workspace records. Dot,
+     opportunity values, numerical match scores and free-form chat remain future work.
+   - No provider, sending, role, database or dependency changes. Local checks passed for TypeScript, ESLint
+     and the standalone production build. Chrome walkthroughs used simulated API responses for roles,
+     billing gates, navigation, outages, retry, research and campaign setup. Checked 15 page states at
+     24 widths from 320 to 1920 px. Live provider behavior and deployment were outside these checks.
 
 **Open items**
 - None of the above was tried against real OpenAI / HubSpot / Instantly in production. Everything was checked

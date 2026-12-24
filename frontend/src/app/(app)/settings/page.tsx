@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+
 import { AiSettings } from "@/components/settings/AiSettings";
 import { BillingSection } from "@/components/settings/BillingSection";
 import { ClientLinks } from "@/components/settings/ClientLinks";
@@ -13,6 +15,13 @@ const ROLE_LABEL = { owner: "Owner", admin: "Admin", member: "Member", viewer: "
 export default function SettingsPage() {
   const { active, can } = useWorkspace();
   const isAdmin = can("admin");
+
+  // The allowance mounts after the route changes, so the browser may have missed its anchor.
+  useEffect(() => {
+    if (window.location.hash === "#ai-allowance") {
+      document.getElementById("ai-allowance")?.scrollIntoView();
+    }
+  }, []);
 
   return (
     <div className="page">

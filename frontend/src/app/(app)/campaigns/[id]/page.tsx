@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { CampaignExample } from "@/components/campaigns/CampaignExample";
 import { CampaignForm } from "@/components/campaigns/CampaignForm";
@@ -31,12 +31,17 @@ function sentence(c: Campaign): string {
 }
 
 export default function CampaignPage() {
+  return <Suspense fallback={<SkeletonPage />}><CampaignDetail /></Suspense>;
+}
+
+function CampaignDetail() {
+  const requestedTab = useSearchParams().get("tab");
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { can, toast } = useWorkspace();
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("leads");
+  const [tab, setTab] = useState<Tab>(requestedTab === "reports" ? "reports" : "leads");
   const [refresh, setRefresh] = useState(0);
 
   const load = useCallback(async () => {

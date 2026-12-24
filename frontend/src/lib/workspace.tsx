@@ -162,7 +162,7 @@ export function WorkspaceProvider({
     await api(`/v1/admin/tenants/${tenantId}/log-in-as`, { method: "POST" });
     const { error } = await supabase.auth.refreshSession();
     if (error) throw error;
-    router.push("/replies");
+    router.push("/overview");
     await load();
   }, [load, router]);
 
