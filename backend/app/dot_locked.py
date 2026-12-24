@@ -1,4 +1,5 @@
 """Connectivity-only deployment. No workspace tools, tokens or database connections."""
+
 import os
 
 from mcp.server.fastmcp import FastMCP
@@ -16,7 +17,7 @@ def create_app() -> Starlette:
         json_response=True,
         instructions="Workspace access is disabled pending authorization setup. No tools are available.",
         transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True, allowed_hosts=[host], allowed_origins=[]
+            enable_dns_rebinding_protection=True, allowed_hosts=[host], allowed_origins=[f"https://{host}"]
         ),
     )
 
