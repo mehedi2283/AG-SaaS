@@ -99,3 +99,18 @@ For an issuer meeting the verifier contract, run the following on the host after
    Recheck /healthz and /overview, then run the interactive and unattended checks above.
 4. To roll back, remove the include, validate and reload Nginx, revoke the grant
    and run `bash infra/dot.sh stop`. The ordinary main deployment does not start Dot.
+
+## Locked transport on the existing VPS
+
+Keep this deployment separate from the authenticated pilot. The isolated build context
+under /opt/gazi-dot contains only backend/Dockerfile.dot, backend/pyproject.toml,
+backend/uv.lock, backend/app/{__init__,dot_locked}.py and the locked Compose and Nginx
+files. It has no Supabase network attachment, credentials, or workspace tools.
+From /opt/gazi-dot run
+`GAZI_DOMAIN=app.husainaglobal.org docker compose -f infra/docker-compose.dot-locked.yml up -d --build --wait`.
+The HTTPS site includes /opt/gazi-dot/infra/nginx/dot.locked.conf for /mcp only.
+An initialized MCP client should receive an empty tools list. The private health check
+on 127.0.0.1:8111/healthz reports disabled workspace access. No OAuth discovery is
+published in this mode. To remove the service, remove the locked include from the
+site, test and reload Nginx, then stop the locked Compose project. Do not enable both
+includes. Authenticating users requires a separate rollout with the complete backend.

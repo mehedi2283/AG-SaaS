@@ -1,0 +1,23 @@
+# Standalone connectivity check. Never merge with the authenticated compose file.
+name: gazi-dot
+services:
+  dot:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.dot
+    command: ["uvicorn","app.dot_locked:create_app","--factory","--host","0.0.0.0","--port","8111","--no-access-log","--no-proxy-headers"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    cpus: 0.50
+    pids_limit: 64
+    ports: ["127.0.0.1:8111:8111"]
+    environment:
+      GAZI_DOMAIN: ${GAZI_DOMAIN:?set GAZI_DOMAIN}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8111/healthz',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
