@@ -1,10 +1,15 @@
 # Development site
 
 https://app.husainaglobal.org/development runs the development branch. Make changes here first.
-Use only test accounts, synthetic data and non-production credentials. This is a separate
-Compose project on the same host. Its application containers have an internal-only network.
-Only the Nginx gateway publishes a port, bound to 127.0.0.1:3190. Production credentials,
-queues, submissions and OAuth grants are never imported. Dot and external sends are disabled.
+Development uses a one-time copy of production workspace data, owner credentials
+and provider settings. Database changes and password changes stay separate after
+the copy. The API and workers can reach real provider accounts. Campaign launches,
+replies and CRM updates can affect customers. AI calls can incur charges.
+Treat development code and data with the same care as production.
+
+The database, signing keys, queues and storage belong to a separate Compose project.
+Only the gateway publishes a port, bound to 127.0.0.1:3190. Sessions, pending jobs,
+public link access and Dot grants are excluded from the copy.
 
 ## Release process
 
@@ -27,6 +32,5 @@ Only remove superseded build directories after checking active container mounts.
 Do not run compose down with volume removal.
 
 The app uses a distinct browser storage key. Both URLs share a browser origin, so use
-a separate browser profile for testing untrusted code. Password-reset emails and
-provider actions cannot leave the isolated network. The workspace owner account is
-separate from all production identities. seed.sql is for the test database only.
+a separate browser profile for testing untrusted code. Auth stays on the private network. Password-reset mail
+is unavailable. Keep seed.sql for empty synthetic environments only.
