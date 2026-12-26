@@ -848,3 +848,17 @@ body:has(.shell dialog[open]) { overflow: hidden; }
   .shell .contact-list { max-height:65dvh; }
   .shell .contacts-paper input[type=search] { font-size:16px; }
 }
+
+.shell .final-switch { justify-self:start; max-width:100%; flex-wrap:wrap; }
+.shell .final-switch button { padding:7px 12px; }
+.final-label, .final-apply { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.final-label { min-height:42px; }
+.final-apply { padding-top:12px; }
+.final-apply .gz-hint { flex:1 1 160px; }
+.shell .final-versions .paper-tools { flex-wrap:wrap; }
+.shell .final-versions select { max-width:100%; font-size:16px; }
+.shell .final-versions .gz-version-text { max-height:55dvh; overflow-y:auto; padding:0 9px 32px; }
+@media (max-width:740px) {
+  .shell .final-switch button { padding-inline:8px; font-size:13px; }
+  .shell .final-versions .whole-copy { margin-left:0; }
+}

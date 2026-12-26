@@ -1036,8 +1036,9 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
             >
               <div className="gz-split">
                 <div className="gz-stack">
-                  <label htmlFor="b-final" className="sr-only">
+                  <label htmlFor="b-final" className={embedded ? "gz-label final-label" : "sr-only"}>
                     Final email
+                    {embedded && <span className="latest">{finalEmail === selectedDraft ? `Version ${activeVersion + 1}` : "Edited"}</span>}
                   </label>
                   <textarea
                     id="b-final"
@@ -1078,13 +1079,23 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                   )}
                 </div>
                 <div className="gz-stack">
-                  <span className="gz-label">Email preview</span>
+                  <FinalVersions
+                    versions={embedded ? versions : []}
+                    active={activeVersion}
+                    matches={(index) => versionInfo[index]?.context === current}
+                    finalEmail={finalEmail}
+                    apply={(index) => {
+                      chooseVersion(index);
+                      setFinalEmail(versions[index]);
+                    }}
+                  >
                   <EmailPreview
                     text={finalEmail}
                     banners={bannerFiles.filter((f) => f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
                     position={bannerPosition}
                     signature={signature}
                   />
+                  </FinalVersions>
                 </div>
               </div>
             </Question>
@@ -1542,5 +1553,52 @@ function Audience(props: {
         </div>
       </div>
     </section>
+  );
+}
+
+// Browsing history never changes the working email. Only an explicit choice replaces it.
+function FinalVersions({ versions, active, matches, finalEmail, apply, children }: {
+  versions: string[];
+  active: number;
+  matches: (index: number) => boolean;
+  finalEmail: string;
+  apply: (index: number) => void;
+  children: ReactNode;
+}) {
+  const [browse, setBrowse] = useState(false);
+  const [index, setIndex] = useState(active);
+  if (!versions.length) return <><span className="gz-label">Email preview</span>{children}</>;
+  const draft = versions[index];
+  const same = draft === finalEmail;
+  function useVersion() {
+    if (!same && finalEmail.trim() && !versions.includes(finalEmail) &&
+        !window.confirm(`Replace your edits with Version ${index + 1}? Your signature and banner will stay the same.`)) return;
+    apply(index);
+    setBrowse(false);
+  }
+  return (
+    <>
+      <div className="view-switch final-switch" role="group" aria-label="Email review">
+        <button type="button" aria-pressed={!browse} onClick={() => setBrowse(false)}>Email preview</button>
+        <button type="button" aria-pressed={browse} onClick={() => setBrowse(true)}>Versions ({versions.length})</button>
+      </div>
+      {!browse ? children : (
+        <section className="draft-paper final-versions" aria-label="Saved drafts">
+          <div className="paper-tools">
+            <select aria-label="Preview saved version" value={index} onChange={(e) => setIndex(Number(e.target.value))}>
+              {versions.map((_, i) => <option key={i} value={i}>Version {i + 1}{i === versions.length - 1 ? " · Latest" : ""}</option>).reverse()}
+            </select>
+            <VersionCopy whole text={draft} label={`Copy version ${index + 1}`} />
+          </div>
+          <div className="final-apply">
+            <button className="gz-btn gz-btn-primary" type="button" disabled={!matches(index) || same} onClick={useVersion}>
+              {same ? "Already in editor" : `Use version ${index + 1}`}
+            </button>
+            <span className="gz-hint">{matches(index) ? "Copy individual paragraphs or use the whole draft." : "Earlier campaign details. Available for reference only."}</span>
+          </div>
+          <VersionText key={index} draft={draft} version={index + 1} />
+        </section>
+      )}
+    </>
   );
 }
