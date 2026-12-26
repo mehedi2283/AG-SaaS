@@ -1,5 +1,5 @@
-.settings-nav .tab { text-decoration: none; padding-inline: 3px; }
-.settings-nav .tab[aria-current] { color: var(--link); border-color: var(--violet); font-weight: 650; }
+.settings-nav .tab { text-decoration: none; padding-inline: 14px; }
+.settings-nav .tab[aria-current] { color: var(--link);  font-weight: 650; }
 .dot-settings { max-width: 880px; }
 .dot-head, .dot-test, .dot-copy, .dot-note, .dot-result { display: flex; align-items: center; gap: 12px; }
 .dot-head, .dot-test { flex-wrap: wrap; }
@@ -16,7 +16,8 @@
 .dot-note p { margin-top: 4px; line-height: 1.55; }
 .dot-line { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 16px 0; }
 .dot-line svg { color: var(--link); }
-.dot-line + .dot-line { border-top: 1px solid var(--rule); }
+.dot-line { padding-inline:12px; }
+.dot-line:nth-child(even) { background:#f8f7fa; }
 .dot-settings summary { cursor: pointer; font-weight: 600; }
 .dot-settings details[open] summary { margin-bottom: 8px; }
 @media (max-width: 600px) {
@@ -29,7 +30,7 @@
   .dot-note { padding: 12px; gap: 8px; }
 }
 .dot-badge[data-connected="true"] { background: #e7f7ef; color: #126546; }
-.dot-consent { padding: 18px; background: #fbfaff; border: 1px solid #d7cafa; border-radius: 10px; margin-top: 20px; }
+.dot-consent { padding: 18px; background: #fbfaff; border: 0; border-radius: 10px; margin-top: 20px; }
 .dot-consent p { margin-top: 10px; line-height: 1.55; }
 .dot-consent .dot-test, .dot-note .btn { margin-top: 14px; }
 .dot-result[data-state="authorization"] { color: #087450; }
