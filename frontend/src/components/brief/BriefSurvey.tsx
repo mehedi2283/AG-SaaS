@@ -117,6 +117,11 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
   const [prompt, setPrompt] = useState("");
   const [example, setExample] = useState(""); // the AI's latest draft (types out live)
   const [versions, setVersions] = useState<string[]>([]); // every finished AI draft: Version 1, 2, 3...
+  const [compare, setCompare] = useState(false);
+  const [left, setLeft] = useState(0);
+  const [activeVersion, setActiveVersion] = useState(0);
+  const [versionInfo, setVersionInfo] = useState<{ context: string; note: string; sources: typeof findings }[]>([]);
+  const [inspector, setInspector] = useState("Versions");
   const [finalEmail, setFinalEmail] = useState(""); // what is saved and sent: a chosen version, edited freely
   const [signature, setSignature] = useState("");
   const [bannerPosition, setBannerPosition] = useState<"top" | "middle" | "bottom">("middle");
@@ -245,12 +250,14 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
       setUploading(false);
     }
   }
-  const exampleReady = Boolean(example.trim()) && exampleFor === current;
+  const selectedDraft = versions[activeVersion] ?? example;
+  const selectedValid = versionInfo[activeVersion]?.context === current;
+  const exampleReady = embedded ? selectedValid && !!selectedDraft.trim() : Boolean(example.trim()) && exampleFor === current;
 
   // revise: rewrite the current example with the requested changes instead of starting over.
   // Write example / Rewrite: the email types out live (subject, then body). Stop aborts; nothing changes then.
   async function writeExample(revise = false) {
-    if (!revise && example.trim() && !window.confirm("Replace the example with a new one?")) return;
+    if (!embedded && !revise && example.trim() && !window.confirm("Replace the example with a new one?")) return;
     const controller = new AbortController();
     const before = example;
     setExampleStream(controller);
@@ -272,7 +279,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
           research,
           model: model || options?.default_model,
           file_ids: files.map((f) => f.id),
-          ...(revise ? { previous: example, changes: changes.trim() } : {}),
+          ...(revise ? { previous: embedded ? selectedDraft : example, changes: changes.trim() } : {}),
         }),
       });
       if (!r.ok || !r.body) return setExampleError(await problem(r));
@@ -296,9 +303,15 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
           const draft = `Subject: ${e.subject}\n\n${e.body}`;
           setExample(draft);
           setFindings(e.findings);
+          if (embedded) {
+            setVersionInfo((list) => [...list, { context: current, note: revise ? changes.trim() : "Original draft", sources: e.findings }]);
+            if (!compare) setLeft(activeVersion);
+            setActiveVersion(versions.length);
+            setInspector("Versions");
+          }
           setVersions((list) => [...list, draft]);
           // Follow revisions until someone edits the final text or explicitly chooses another version.
-          setFinalEmail((text) => (!text || (embedded && text === before) ? draft : text));
+          setFinalEmail((text) => (!text || (embedded && versions.includes(text)) ? draft : text));
           setExampleFor(current);
           if (revise) {
             setRevisions((list) => [...list, changes.trim()]);
@@ -411,6 +424,14 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
     !locked && !submissionId && to <= maxStep && steps.slice(first, to).every((s) => s.ready);
   const go = (to: number) => {
     setError(null);
+    if (embedded && step === 4 && to > step && finalEmail !== selectedDraft) {
+      const edited = finalEmail && !versions.includes(finalEmail);
+      if (!edited || window.confirm("Replace your edited final email with this version? Cancel to keep your edits.")) {
+        setFinalEmail(selectedDraft);
+      } else {
+        to = 5;
+      }
+    }
     setStep(to);
     setMaxStep((m) => Math.max(m, to));
     if (embedded) progress.current?.focus({ preventScroll: true });
@@ -468,6 +489,34 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
   const ModelOptions = embedded ? "details" : "div";
   const Content = embedded ? "div" : "main";
   const delivery = step > last;
+  const showPair = compare && versions.length > 1;
+  function chooseVersion(index: number, other = false) {
+    if (other) {
+      if (index === activeVersion) setActiveVersion(left);
+      setLeft(index);
+    } else {
+      if (index === left) setLeft(activeVersion);
+      setActiveVersion(index);
+    }
+  }
+  function draftCard(index: number, other = false) {
+    const text = versions[index];
+    return (
+      <article className="paper draft-paper">
+        <div className="paper-tools">
+          <select aria-label={other ? "Comparison version" : "Working version"} disabled={writing}
+            value={index} onChange={(e) => chooseVersion(Number(e.target.value), other)}>
+            {versions.map((_, n) => <option value={n} key={n}>Version {n + 1}</option>)}
+          </select>
+          {index === versions.length - 1 && <span className="latest">Latest</span>}
+          <VersionCopy whole text={text} label={`Copy version ${index + 1}`} />
+        </div>
+        <VersionText key={index} draft={text} version={index + 1} />
+        {other && <button className="gz-btn gz-btn-small" type="button" disabled={locked}
+          onClick={() => chooseVersion(index)}>Work on version {index + 1} →</button>}
+      </article>
+    );
+  }
   return (
     <div className={embedded ? "gz gz-embedded" : "gz"}>
       {!embedded && options && <header className="gz-top">
@@ -516,6 +565,19 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
       )}
 
       {campaign && (
+        <>
+        <div className="campaign-intro">
+          <div>
+            <h1 className="title">New campaign</h1>
+            <p>{supplier && buyer && options ? `Sales outreach from ${supplierName(supplier)} to ${pick(options.buyers, buyer)?.name ?? "selected buyers"}${buyers.length > 1 ? ` and ${buyers.length - 1} more` : ""}.` : "Choose your audience, write your email and plan delivery."}</p>
+          </div>
+          {step === 4 && <div className="view-switch" role="group" aria-label="Draft layout">
+            <button type="button" aria-pressed={!showPair} onClick={() => setCompare(false)}>Single</button>
+            <button type="button" aria-pressed={showPair} disabled={versions.length < 2 || writing}
+              title={versions.length < 2 ? "Create a second draft to compare" : "Compare two versions"}
+              onClick={() => { if (left === activeVersion) setLeft(activeVersion ? activeVersion - 1 : 1); setCompare(true); }}>Compare</button>
+          </div>}
+        </div>
         <nav className="campaign-progress" aria-label="Campaign setup" ref={progress} tabIndex={-1}>
           {["Audience", "Instructions", "Draft", "Final email", "Sender", "Delivery"].map((label, i) => {
             const target = first + i;
@@ -523,6 +585,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
             return (
               <button
                 key={label}
+                data-done={done}
                 type="button"
                 aria-label={label}
                 aria-current={step === target ? "step" : undefined}
@@ -535,6 +598,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
             );
           })}
         </nav>
+        </>
       )}
       <form hidden={delivery} onSubmit={onForm} noValidate style={tab === "setup" ? undefined : { display: "none" }}>
         {!embedded && <nav className="gz-route" aria-label="Setup steps">
@@ -558,7 +622,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
           </p>
         </nav>}
 
-        <Content className={wide ? "gz-main gz-wide" : "gz-main"}>
+        <Content key={step} className={wide ? "gz-main gz-wide" : "gz-main"}>
           {!embedded && options && !options.hubspot_connected && (
             <p className="notice notice-plain">
               Suppliers, buyers and contact lists come from HubSpot, which isn&apos;t connected yet. Ask the person who
@@ -743,7 +807,67 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
             </Question>
           )}
 
-          {options && step === 4 && (
+          {options && embedded && step === 4 && (
+            <section className="draft-space" aria-label="Email draft">
+              <div className="draft-actions">
+                {buyers.length > 1 && <label>Sample buyer <select className="gz-input" value={buyer} disabled={writing}
+                  onChange={(e) => setPreviewBuyer(e.target.value)}>
+                  {buyers.map((id) => <option key={id} value={id}>{pick(options.buyers,id)?.name}</option>)}
+                </select></label>}
+                {exampleStream ? <button type="button" className="gz-btn" onClick={() => exampleStream.abort()}>
+                  {searching ? "Searching…" : "Writing…"} Stop</button> :
+                  <button type="button" className={versions.length ? "gz-btn" : "gz-btn gz-btn-primary"}
+                    disabled={locked || versions.length >= 30} onClick={() => void writeExample()}>
+                    {versions.length ? "+ New draft" : "Create draft"}
+                  </button>}
+                {versions.length === 1 && <small>Create another version to compare drafts.</small>}
+                {versions.length >= 30 && <small>Version limit reached. Choose a draft to review.</small>}
+              </div>
+              <div className={showPair ? "draft-grid paired" : "draft-grid"} key={String(showPair)}>
+                {showPair && draftCard(left,true)}
+                {writing || !versions.length ? <article className="paper compose-placeholder">
+                  <h2>{writing ? "Writing draft…" : "Email draft"}</h2>
+                  <p>{writing ? example : "Create a draft from your instructions. Review it here before choosing a sender."}</p>
+                </article> : draftCard(activeVersion)}
+                {!showPair && <aside className="paper draft-inspector">
+                  <div className="inspection-tabs">
+                    {["Versions","Sources","Instructions"].map((tab) => <button type="button" key={tab} aria-pressed={tab === inspector}
+                      onClick={() => setInspector(tab)}>{tab}</button>)}
+                  </div>
+                  {inspector === "Versions" && !versions.length && <p>Draft history will appear here.</p>}
+                  {inspector === "Versions" && versions.map((_, i) => (
+                    <button key={i} type="button" className="history-entry" disabled={writing} aria-pressed={activeVersion === i}
+                      onClick={() => chooseVersion(i)}>
+                      <strong>Version {i + 1}</strong> {i === versions.length - 1 && <span className="latest">Latest</span>}
+                      <small>{versionInfo[i]?.note}</small>
+                    </button>
+                  )).reverse()}
+                  {inspector === "Instructions" && <p>{prompt}</p>}
+                  {inspector === "Sources" && (!versionInfo[activeVersion]?.sources.length ? <p>No sources for this version.</p> :
+                    <ul className="findings">{versionInfo[activeVersion].sources.map((f,i) =>
+                      <li key={i}>{f.fact}<Source value={f.source} /></li>)}</ul>)}
+                </aside>}
+              </div>
+              {exampleError && <p className="gz-error" role="alert">{exampleError}</p>}
+              {!!versions.length && !selectedValid && !writing && <p className="gz-error">This version uses earlier answers. Select a matching version or create a new draft.</p>}
+              {!!versions.length && <div className="rewrite-row">
+                <span aria-hidden="true">✧</span>
+                <input aria-label="Rewrite instructions" id="b-changes" value={changes} disabled={writing || !selectedValid} maxLength={2000}
+                  placeholder={`Describe a change to Version ${activeVersion + 1}…`} onChange={(e) => setChanges(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (changes.trim() && !writing && versions.length < 30) void writeExample(true); } }} />
+                <button type="button" className="gz-btn" disabled={locked || !selectedValid || !changes.trim() || versions.length >= 30}
+                  onClick={() => void writeExample(true)}>Rewrite</button>
+              </div>}
+              {showPair && <div className="pair-notes">
+                <details><summary>Instructions</summary><p>{prompt}</p></details>
+                <details><summary>Sources · Version {activeVersion + 1}</summary>
+                  {versionInfo[activeVersion]?.sources.length ? <ul className="findings">{versionInfo[activeVersion].sources.map((f,i) =>
+                    <li key={i}>{f.fact}<Source value={f.source} /></li>)}</ul> : <p>No sources for this version.</p>}
+                </details>
+              </div>}
+            </section>
+          )}
+          {options && !embedded && step === 4 && (
             <Question
               title={embedded ? "Sample email" : "Write an example"}
               hint={embedded
@@ -1100,7 +1224,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
             )}
             {step < last ? (
               <button className="gz-btn gz-btn-primary" type="submit" disabled={locked || !steps[step]?.ready}>
-                {embedded ? steps[step].next : "Continue"}
+                {embedded ? `${steps[step].next}  →` : "Continue"}
               </button>
             ) : (
               <button
@@ -1311,6 +1435,11 @@ function Audience(props: {
   refresh: () => void;
 }) {
   const { campaign, options, error, retry } = props;
+  const [query, setQuery] = useState("");
+  const company = (r: Recipient) => r.company_ids.split(",").map((id) => options?.buyers.find((b) => b.id === id)?.name).join(", ");
+  const visible = (props.contacts ?? []).filter((r) =>
+    [r.firstname,r.lastname,r.email,company(r)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const marked = new Set(props.selected);
   const waiting = !options && !error;
   const empty = options?.hubspot_connected && (!options.suppliers.length || !options.buyers.length);
   const missing = options && !options.hubspot_connected;
@@ -1322,6 +1451,9 @@ function Audience(props: {
 
   return (
     <section className="audience" aria-label="Campaign audience">
+      <div className="paper setup-paper">
+        <h2>Campaign details</h2>
+        <p>Set up the campaign and select buyer companies.</p>
       <div className="audience-row">
         <div>
           <label htmlFor="campaign-name">Campaign name</label>
@@ -1370,37 +1502,43 @@ function Audience(props: {
             supplier={props.supplier} supplierName={props.supplierName} />
         ) : placeholder}
       </div>
-      <div className="audience-row">
-        <div>
-          <strong id="recipient-label">Recipients</strong>
-          <p>Only checked contacts will be added. Changing buyers clears your selection.</p>
+      </div>
+      <div className="paper contacts-paper">
+        <div className="paper-tools">
+          <h2 id="recipient-label">Recipients</h2><span className="hub-label">HubSpot</span>
+          <button type="button" className="btn" disabled={!props.buyers.length || (!props.contacts && !props.contactError)}
+            onClick={() => { if (!props.selected.length || window.confirm("Refresh contacts and clear your selection?")) props.refresh(); }}>↻ Refresh</button>
         </div>
+        <p>Choose contacts to email. Changing buyers clears your selection.</p>
+        <input type="search" className="gz-input" aria-label="Search contacts" placeholder="Search by name, email or company"
+          value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
         <div role="group" aria-labelledby="recipient-label" className="buyer-contacts">
           {!props.buyers.length ? <p>Select a buyer company first.</p>
             : props.contactError ? <p role="alert">{props.contactError}</p>
             : !props.contacts ? <p role="status">Loading HubSpot contacts…</p>
-            : !props.contacts.length ? <p>No eligible email addresses found. Associate a contact with the buyer in HubSpot, then refresh.</p>
+            : !props.contacts.length ? <p>No eligible email addresses found. Associate a contact in HubSpot, then refresh.</p>
             : <>
               <div className="contact-summary">
                 <strong aria-live="polite">{props.selected.length} of {props.contacts.length} selected</strong>
-                <button type="button" className="btn btn-quiet" disabled={!props.selected.length} onClick={() => props.setSelected([])}>Clear</button>
+                {!!props.selected.length && <button type="button" className="btn btn-quiet" onClick={() => props.setSelected([])}>Clear</button>}
               </div>
-              <div className="contact-choices">
-                {props.contacts.map((r) => (
-                  <label key={r.key}>
-                    <input type="checkbox" checked={props.selected.includes(r.key)}
-                      onChange={(e) => props.setSelected(e.target.checked ? [...props.selected, r.key] : props.selected.filter((k) => k !== r.key))} />
-                    <span>
-                      <strong>{[r.firstname, r.lastname].filter(Boolean).join(" ") || r.email}</strong>
-                      {(r.firstname || r.lastname) && <span>{r.email}</span>}
-                      <small>{r.company_ids.split(",").map((id) => options?.buyers.find((b) => b.id === id)?.name).join(", ")}</small>
-                    </span>
-                  </label>
-                ))}
-              </div>
+              {!visible.length ? <p>No matching contacts.</p> : <div className="contact-list">
+                <div className="contact-line contact-cols">
+                  <input type="checkbox" aria-label="Select all visible contacts"
+                    checked={visible.every((r) => marked.has(r.key))}
+                    ref={(el) => { if (el) el.indeterminate = visible.some((r) => marked.has(r.key)) && !visible.every((r) => marked.has(r.key)); }}
+                    onChange={(e) => { const next = new Set(marked); for (const r of visible) { if (e.target.checked) next.add(r.key); else next.delete(r.key); } props.setSelected([...next]); }} />
+                  <span>Name</span><span>Email</span><span>Company</span>
+                </div>
+                {visible.map((r) => <label key={r.key} className="contact-line">
+                  <input type="checkbox" checked={marked.has(r.key)}
+                    onChange={(e) => props.setSelected(e.target.checked ? [...props.selected,r.key] : props.selected.filter((k) => k !== r.key))} />
+                  <strong><i aria-hidden="true">{((r.firstname[0] ?? "") + (r.lastname[0] ?? "") || r.email[0]).toUpperCase()}</i>
+                    {[r.firstname,r.lastname].filter(Boolean).join(" ") || "No name"}</strong>
+                  <span>{r.email}</span><span>{company(r)}</span>
+                </label>)}
+              </div>}
             </>}
-          {!!props.buyers.length && (props.contacts || props.contactError) &&
-            <button className="btn btn-quiet" type="button" onClick={props.refresh}>Refresh contacts</button>}
         </div>
       </div>
     </section>

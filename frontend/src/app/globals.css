@@ -785,3 +785,29 @@ a.src { color: var(--violet); }
   position: absolute; right: 0; top: 100%; z-index: 2; width: max-content; max-width: 190px;
   white-space: normal; background: #202844; color: white; padding: 6px 10px; border-radius: 6px; pointer-events: none;
 }
+
+/* Shared paper surfaces and motion, including sign-in and public briefs. */
+:root, .auth, .gz {
+  --ink:#171619; --ink-2:#545159; --rule:#e7e5e8; --rail:#f8f7f7;
+  --gz-ink:#171619; --gz-ink-2:#57545b; --gz-line:#e5e3e7;
+  --accent:#7040da; --gz-accent:#7040da;
+}
+.auth-aside { background: #19181a; }
+.auth-form { background:#fbfaf9; }
+.gazi-logo svg { filter:brightness(0); }
+.gazi-logo sup { color:inherit; font-size:inherit; vertical-align:baseline; }
+body .btn-primary, body .gz-btn-primary { background:#171619; border-color:#171619; color:white; }
+body .btn-primary:hover:not(:disabled), body .gz-btn-primary:hover:not(:disabled) { background:#343237; border-color:#343237; }
+@keyframes gazi-arrive { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, a, input, textarea, select, summary, .contact-line, .version-block, .panel, .card, .tab, .reply-item) {
+    transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s, transform .16s, opacity .16s;
+  }
+  :where(.btn,.gz-btn,.icon-action,.version-copy,.view-switch button):active:not(:disabled) { transform:scale(.975); }
+  .auth-form, .shell .page, .gz-main, .draft-grid, .gz-version-text, .menu, .gz-combo-panel, dialog[open], .shell details[open] > :not(summary) {
+    animation:gazi-arrive .22s cubic-bezier(.2,.75,.25,1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:0s !important; scroll-behavior:auto !important; }
+}

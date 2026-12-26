@@ -18,7 +18,6 @@ export default function NewCampaignPage() {
   return (
     <div className="page campaign-new">
       <header className="campaign-head">
-        <h1 className="title">New campaign</h1>
         <Link href="/campaigns" className="btn btn-quiet">Cancel</Link>
       </header>
       <Suspense>
@@ -57,6 +56,7 @@ function Setup() {
   if (answers) {
     return (
       <>
+        <h1 className="title">New campaign</h1>
         <p className="lede">Using saved client answers. Check the schedule and follow-ups before creating the campaign.</p>
         {delivery(async () => answers)}
       </>

@@ -170,8 +170,10 @@ function WorkspaceFrame({ children }: { children: ReactNode }) {
               <span aria-hidden="true">/</span>
               <strong>{needsPlan ? "Subscription" : title}</strong>
             </div>
+            {noPlan && <WorkspaceSwitcher />}
             {!noPlan && (
               <div className="topbar-actions">
+                <div className="org-menu"><WorkspaceSwitcher /></div>
                 <button type="button" className="topbar-search" aria-label="Search workspace" aria-haspopup="dialog"
                   aria-keyshortcuts="Meta+k Control+k" onClick={() => setSearching(true)}>
                   <Icon name="search" /><span>Search workspace</span><kbd>⌘ K</kbd>
@@ -183,6 +185,7 @@ function WorkspaceFrame({ children }: { children: ReactNode }) {
                   aria-label={waiting === undefined ? "Replies" : `${waiting} replies to answer`}>
                   <Icon name="bell" size={18} />{!!waiting && <i />}
                 </Link>
+                <Link href="/account" className="account-link" title={name} aria-label="Account">{initials(name)}</Link>
               </div>
             )}
           </header>
