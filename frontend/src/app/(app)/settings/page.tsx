@@ -6,6 +6,7 @@ import { AiSettings } from "@/components/settings/AiSettings";
 import { BillingSection } from "@/components/settings/BillingSection";
 import { ClientLinks } from "@/components/settings/ClientLinks";
 import { ConnectedAccounts } from "@/components/settings/ConnectedAccounts";
+import { development } from "@/lib/base";
 import { DotSettings } from "@/components/settings/DotSettings";
 import { Senders } from "@/components/settings/Senders";
 import { WebhookAddresses } from "@/components/settings/WebhookAddresses";
@@ -47,7 +48,12 @@ export default function SettingsPage() {
           <a href="#dot" className="tab" aria-current={dot ? "page" : undefined}>Dot (MCP)</a>
         </nav>
       )}
-      {dot && <DotSettings key={active.tenant_id} />}
+      {dot && (development ? (
+        <section className="section">
+          <h2 className="section-title">Dot (MCP)</h2>
+          <p className="row-desc">Live Dot connections are disabled in development. This workspace uses test data only.</p>
+        </section>
+      ) : <DotSettings key={active.tenant_id} />)}
       <div hidden={dot}>
         {isAdmin ? (
           <>

@@ -1,3 +1,4 @@
+import { basePath } from "@/lib/base";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useWorkspace } from "@/lib/workspace";
@@ -10,7 +11,7 @@ type Action = "approve" | "deny" | "disconnect";
 async function accessRequest(action: Action | "status", workspace: string, pending?: string | null) {
   const session = (await supabase.auth.getSession()).data.session;
   if (!session) throw new Error("Sign in again.");
-  const response = await fetch("/dot-oauth/access", {
+  const response = await fetch(`${basePath}/dot-oauth/access`, {
     method: "POST", redirect: "error", cache: "no-store",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
     body: JSON.stringify({ action, workspace, pending }),
@@ -42,7 +43,7 @@ export function DotSettings() {
   const [failed, setFailed] = useState(false);
   const [working, setWorking] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const url = new URL("/mcp", window.location.origin).href;
+  const url = new URL(`${basePath}/mcp`, window.location.origin).href;
   const [checks, setChecks] = useState<Check[]>([]);
   const [busy, setBusy] = useState(true);
   const input = useRef<HTMLInputElement>(null);

@@ -1,3 +1,4 @@
+import { development } from "@/lib/base";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
@@ -9,14 +10,21 @@ import "@fontsource-variable/source-serif-4";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "Gazi", template: "%s – Gazi" },
+  title: { default: development ? "Development · Gazi" : "Gazi", template: "%s – Gazi" },
   description: "Outreach to overseas buyers, with replies you approve.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {development && (
+          <div style={{ padding: "6px 12px", textAlign: "center", background: "#ffdf97", color: "#492c07", fontSize: 13 }}>
+            <strong>Development</strong> · Test data only · Sending disabled
+          </div>
+        )}
+        {children}
+      </body>
     </html>
   );
 }

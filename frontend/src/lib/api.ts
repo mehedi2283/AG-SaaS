@@ -1,3 +1,4 @@
+import { basePath } from "@/lib/base";
 import { supabase } from "./supabase";
 
 export class ApiError extends Error {
@@ -19,7 +20,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = data.session?.access_token;
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${basePath}/api${path}`, {
       ...init,
       headers: {
         "content-type": "application/json",
@@ -52,7 +53,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 export async function apiStream(path: string, init: RequestInit, onEvent: (event: unknown) => void): Promise<void> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${basePath}/api${path}`, {
     ...init,
     headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), accept: "text/event-stream", ...init.headers },
   }).catch((e: unknown) => {

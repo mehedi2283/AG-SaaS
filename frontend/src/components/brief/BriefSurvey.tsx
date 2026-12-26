@@ -1,5 +1,6 @@
 "use client";
 
+import { basePath } from "@/lib/base";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { FindBuyers, type BuyersClient } from "@/components/buyers/FindBuyers";
@@ -39,7 +40,7 @@ const SHOW_FIND_BUYERS = true;
 
 // No sign-in here: the secret link itself is the access. The API resolves it to the workspace.
 async function call(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(`/api/public/brief/${path}`, {
+  return fetch(`${basePath}/api/public/brief/${path}`, {
     ...init,
     headers: { "content-type": "application/json" },
   });
@@ -116,7 +117,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
   // Find buyers through this link: the API scopes every search to the link that started it.
   const buyersClient = useMemo<BuyersClient>(() => {
     const send = async <T,>(path: string, init?: RequestInit): Promise<T> => {
-      const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/buyer-searches${path}`, init);
+      const r = await fetch(`${basePath}/api/public/brief/${encodeURIComponent(token)}/buyer-searches${path}`, init);
       if (r.status === 413) throw new Error("That file is too large for the server to accept.");
       if (!r.ok) throw new Error(await problem(r));
       return (await r.json()) as T;
@@ -132,7 +133,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
       upload: (path, file) =>
         send(path, { method: "POST", body: file, headers: { "content-type": file.type || "application/octet-stream" } }),
       del: async (path) => {
-        const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/buyer-searches${path}`, {
+        const r = await fetch(`${basePath}/api/public/brief/${encodeURIComponent(token)}/buyer-searches${path}`, {
           method: "DELETE",
         });
         if (!r.ok) throw new Error(await problem(r));
@@ -198,7 +199,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
         if (total + file.size > MAX_AI_MB * MB)
           return setFileError(`All files together must stay under ${MAX_AI_MB} MB, so the AI can read them at once.`);
         const query = `name=${encodeURIComponent(file.name)}&purpose=${purpose}`;
-        const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/files?${query}`, {
+        const r = await fetch(`${basePath}/api/public/brief/${encodeURIComponent(token)}/files?${query}`, {
           method: "POST",
           body: file,
           headers: { "content-type": file.type || "application/octet-stream" },
@@ -234,7 +235,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
     let text = "";
     const show = () => setExample(`Subject: ${subject}\n\n${text}`);
     try {
-      const r = await fetch(`/api/public/brief/${encodeURIComponent(token)}/example/stream`, {
+      const r = await fetch(`${basePath}/api/public/brief/${encodeURIComponent(token)}/example/stream`, {
         method: "POST",
         signal: controller.signal,
         headers: { "content-type": "application/json", accept: "text/event-stream" },
@@ -1311,7 +1312,7 @@ function Audience(props: {
         <div className="notice notice-plain audience-notice" role="alert">
           <span>
             {error || (missing
-              ? <>Connect HubSpot in <a href="/settings" target="_blank" rel="noopener noreferrer">Settings</a> to select your audience.</>
+              ? <>Connect HubSpot in <a href={`${basePath}/settings`} target="_blank" rel="noopener noreferrer">Settings</a> to select your audience.</>
               : "Check that HubSpot has suppliers, buyers and a contact list. Then refresh the lists.")}
           </span>
           <button type="button" className="btn" onClick={retry}>Retry</button>

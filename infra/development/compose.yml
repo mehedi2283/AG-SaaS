@@ -1,0 +1,79 @@
+name: gazi-development
+x-runtime: &runtime
+  restart: unless-stopped
+  networks: [sandbox]
+  cpus: 0.4
+  mem_limit: 256m
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "2"}
+x-app: &app
+  <<: *runtime
+  image: gazi-development-api
+  env_file: .env.api
+  volumes: [imports:/data/imports]
+  depends_on: [redis, db, auth]
+services:
+  db:
+    <<: *runtime
+    image: postgres:17-alpine
+    mem_limit: 512m
+    env_file: .env.db
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  auth:
+    <<: *runtime
+    image: supabase/gotrue:v2.199.0
+    env_file: .env.auth
+    depends_on:
+      db: {condition: service_healthy}
+  redis:
+    <<: *runtime
+    image: redis:7.4-alpine
+    volumes: [queue:/data]
+  api:
+    <<: *app
+    build: ../../backend
+    command: ["uvicorn","app.main:create_app","--factory","--host","0.0.0.0","--port","8000","--no-access-log"]
+  imports:
+    <<: *app
+    command: ["arq","app.workers.settings.ImportsWorker"]
+  replies:
+    <<: *app
+    command: ["arq","app.workers.settings.RepliesWorker"]
+  llm:
+    <<: *app
+    command: ["arq","app.workers.settings.LlmWorker"]
+  sync:
+    <<: *app
+    command: ["arq","app.workers.settings.SyncWorker"]
+  web:
+    <<: *runtime
+    build:
+      context: ../../frontend
+      args:
+        NEXT_PUBLIC_BASE_PATH: /development
+        NEXT_PUBLIC_SUPABASE_URL: https://app.husainaglobal.org/development
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${DEV_ANON:?run bootstrap first}
+        NEXT_PUBLIC_API_PUBLIC_URL: https://app.husainaglobal.org/development
+    environment: {HOSTNAME: "0.0.0.0"}
+  gateway:
+    <<: *runtime
+    image: nginx:1.28-alpine
+    networks: [sandbox, edge]
+    ports: ["127.0.0.1:3190:80"]
+    depends_on: [web, api]
+    volumes: [./gateway.conf:/etc/nginx/conf.d/default.conf:ro]
+networks:
+  sandbox: {internal: true}
+  edge: {}
+volumes:
+  database: {}
+  imports: {}
+  queue: {}

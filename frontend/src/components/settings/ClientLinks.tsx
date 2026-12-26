@@ -1,5 +1,6 @@
 "use client";
 
+import { basePath } from "@/lib/base";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
@@ -47,7 +48,7 @@ export function ClientLinks() {
         method: "POST",
         body: JSON.stringify({ name: name.trim() }),
       });
-      setNewUrl(`${window.location.origin}${created.url_path}`);
+      setNewUrl(`${window.location.origin}${basePath}${created.url_path}`);
       setCopied(false);
       setName("");
       await load();
@@ -273,7 +274,7 @@ function Answer({ submission }: { submission: Submission }) {
                       className="link-button small"
                       onClick={() =>
                         void navigator.clipboard
-                          .writeText(`${window.location.origin}${f.url}`)
+                          .writeText(`${window.location.origin}${basePath}${f.url}`)
                           .then(() => window.alert("Banner link copied. Paste it into the campaign's Banner image link."))
                       }
                     >
@@ -294,7 +295,7 @@ function Answer({ submission }: { submission: Submission }) {
 // The API needs the signed-in user's token, so a plain link won't do: fetch the file, then save it.
 async function download(fileId: string, name: string) {
   const { data } = await supabase.auth.getSession();
-  const r = await fetch(`/api/v1/brief-files/${fileId}`, {
+  const r = await fetch(`${basePath}/api/v1/brief-files/${fileId}`, {
     headers: data.session ? { authorization: `Bearer ${data.session.access_token}` } : {},
   });
   if (!r.ok) return window.alert("That file couldn't be downloaded. Try again.");

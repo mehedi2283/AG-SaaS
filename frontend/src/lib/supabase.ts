@@ -1,3 +1,4 @@
+import { development } from "@/lib/base";
 import { createClient } from "@supabase/supabase-js";
 
 // Supabase is used for sign-in only. All data goes through the Gazi API (rule: frontend is API-only).
@@ -11,5 +12,5 @@ if (!url || !anonKey) {
 }
 
 export const supabase = createClient(url, anonKey, {
-  auth: { persistSession: true, autoRefreshToken: true },
+  auth: { ...(development ? { storageKey: "gazi-development-session" } : {}), persistSession: true, autoRefreshToken: true },
 });

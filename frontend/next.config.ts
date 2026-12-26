@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const apiUrl = process.env.GAZI_API_URL ?? "http://localhost:8000";
 
 const config: NextConfig = {
+  basePath: process.env.NEXT_PUBLIC_BASE_PATH || "",
   reactStrictMode: true,
   output: "standalone", // the production image runs node server.js (frontend/Dockerfile)
   poweredByHeader: false,

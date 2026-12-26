@@ -1,3 +1,4 @@
+import { basePath } from "@/lib/base";
 // The final email as the buyer will see it: the banner where it was placed, then the signature.
 export function EmailPreview(props: {
   text: string;
@@ -10,7 +11,7 @@ export function EmailPreview(props: {
   const paragraphs = (hasSubject ? rest : [subjectLine, ...rest]).join("\n").trim().split(/\n\s*\n/);
   const images = props.banners.map((b) => (
     // eslint-disable-next-line @next/next/no-img-element -- a plain image, as it will appear in the email
-    <img key={b.src} src={b.src} alt={b.alt} />
+    <img key={b.src} src={b.src.startsWith("/api/") ? basePath + b.src : b.src} alt={b.alt} />
   ));
   return (
     <div className="email-preview">

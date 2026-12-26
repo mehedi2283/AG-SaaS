@@ -1,5 +1,6 @@
 "use client";
 
+import { basePath } from "@/lib/base";
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { GaziLogo } from "@/components/GaziLogo";
@@ -26,7 +27,7 @@ export default function SignInPage() {
     }
     setBusy(true);
     const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/account`,
+      redirectTo: `${window.location.origin}${basePath}/account`,
     });
     setBusy(false);
     if (resetError) setError(resetError.message);
