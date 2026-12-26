@@ -54,6 +54,7 @@ function zones(): string[] {
 
 export function CampaignForm({
   initial,
+  gmail = initial?.gmail_email,
   campaignName,
   onNameChange,
   onBack,
@@ -61,6 +62,7 @@ export function CampaignForm({
   onSubmit,
 }: {
   initial?: Campaign;
+  gmail?: string | null;
   campaignName?: string;
   onNameChange?: (name: string) => void;
   onBack?: () => void;
@@ -236,7 +238,8 @@ export function CampaignForm({
             </div>
             <OptionsPanel editing={editing}>
               <div className="section-stack">
-                {channel === "email" && (
+                {gmail && <p className="notice">Sending from {gmail}. Follow-ups stop on reply. Open and link tracking are off.</p>}
+                {!gmail && channel === "email" && (
                   <fieldset className="field">
                     <legend>Email options</legend>
                     <div className="tile-row">
@@ -274,7 +277,7 @@ export function CampaignForm({
             <h2 className="section-title">Sending schedule</h2>
             {launched && (
               <p className="notice notice-plain">
-                This campaign is launched, so its schedule lives in {initial?.channel === "email" ? "Instantly" : "HeyReach"} now.
+                This campaign is launched, so its schedule lives in {gmail ? "GaziAI" : initial?.channel === "email" ? "Instantly" : "HeyReach"} now.
               </p>
             )}
             <div className="field">
@@ -326,7 +329,7 @@ export function CampaignForm({
             <div className="field">
               <label htmlFor="c-sender">Send as</label>
               <div className="inline-form">
-                <select id="c-sender" className="input select" value={sender} disabled={launched} onChange={(e) => setSender(e.target.value)}>
+                <select id="c-sender" className="input select" value={sender} disabled={launched || !!gmail} onChange={(e) => setSender(e.target.value)}>
                   <option value="">Choose a sender…</option>
                   {senders.map((s) => (
                     <option key={s.id} value={s.id}>

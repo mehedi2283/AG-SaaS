@@ -20,7 +20,8 @@ _COUNTS = """
   (select count(*) from public.campaign_steps s where s.campaign_id = c.id)::int as sequence_count
 """
 _FIELDS = (
-    "c.id, c.name, c.channel, c.status, c.launch_status, c.launch_error, c.launched_at, c.offer_summary,"
+    "c.gmail_email, c.gmail_owner, c.id, c.name,"
+    " c.channel, c.status, c.launch_status, c.launch_error, c.launched_at, c.offer_summary,"
     " c.offer_details, c.attachment_url, c.banner_url, c.banner_position,"
     " c.report_emails, c.timezone, c.sending_days, c.send_from,"
     " c.send_to, c.daily_limit, c.sender_identity_id, c.stop_on_reply, c.open_tracking, c.link_tracking,"

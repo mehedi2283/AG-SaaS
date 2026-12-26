@@ -224,6 +224,7 @@ export type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 export type BannerPosition = "top" | "middle" | "bottom";
 
 export type Campaign = {
+  gmail_email?: string | null;
   id: string;
   name: string;
   channel: Channel;

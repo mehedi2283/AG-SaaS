@@ -1,5 +1,6 @@
 "use client";
 
+import { GmailAccount } from "../settings/GmailAccount";
 import { VersionCopy, VersionText } from "./VersionCopy";
 import { basePath } from "@/lib/base";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -56,7 +57,7 @@ async function problem(r: Response): Promise<string> {
 type CampaignSetup = {
   name: string;
   setName: (name: string) => void;
-  delivery: (save: () => Promise<string>, back?: () => void) => ReactNode;
+  delivery: (save: () => Promise<string>, back?: () => void, gmail?: string) => ReactNode;
 };
 
 type SurveyProps = { token: string; campaign?: never } | { campaign: CampaignSetup; token?: never };
@@ -1158,7 +1159,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
 
           {options && step === 6 && (
             <Question title={embedded ? "Sending accounts" : "Who sends it?"} hint="Replies go to the mailbox that sent the email.">
-              {!embedded && <fieldset className="gz-cards">
+              {embedded && <fieldset className="gz-cards">
                 <legend className="sr-only">Email sender</legend>
                 <label className="gz-card">
                   <input type="radio" name="sender" checked={sender === "instantly"} onChange={() => setSender("instantly")} />
@@ -1170,7 +1171,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                 <label className="gz-card">
                   <input type="radio" name="sender" checked={sender === "personal"} onChange={() => setSender("personal")} />
                   <span>
-                    <strong>Personal</strong>
+                    <strong>Personal Gmail</strong>
                     <small>One of your connected Gmail accounts</small>
                   </span>
                 </label>
@@ -1239,17 +1240,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                   </p>
                 </div>
               ) : (
-                <div className="gz-field">
-                  <label htmlFor="b-gmail">Gmail account</label>
-                  <select id="b-gmail" className="gz-input" value={gmail} onChange={(e) => setGmail(e.target.value)}>
-                    <option value="">
-                      {options.gmail_accounts.length ? "Choose an account" : "No Gmail accounts connected yet"}
-                    </option>
-                    {options.gmail_accounts.map((a) => (
-                      <option key={a}>{a}</option>
-                    ))}
-                  </select>
-                </div>
+                <GmailAccount value={gmail} onChoose={setGmail} />
               )}
               <div className="gz-field">
                 <label htmlFor="b-cc">Cc (optional)</label>
@@ -1307,7 +1298,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
       {/* Keep delivery mounted so that going back to edit the email preserves the schedule. */}
       {campaign && maxStep > last && (
         <div hidden={!delivery}>
-          {campaign.delivery(save, submissionId ? undefined : () => go(last))}
+          {campaign.delivery(save, submissionId ? undefined : () => go(last), sender === "personal" ? gmail : undefined)}
         </div>
       )}
     </div>

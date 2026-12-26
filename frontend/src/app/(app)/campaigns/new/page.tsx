@@ -33,9 +33,10 @@ function Setup() {
   const answers = useSearchParams().get("answers");
   const [name, setName] = useState("");
 
-  function delivery(save: () => Promise<string>, back?: () => void) {
+  function delivery(save: () => Promise<string>, back?: () => void, gmail?: string) {
     return (
       <CampaignForm
+        gmail={gmail}
         campaignName={name}
         onNameChange={setName}
         onBack={back}

@@ -183,6 +183,18 @@ async def update_campaign(
 ) -> CampaignOut:
     current = await get_campaign(conn, campaign_id)
     changes = _plain(body.model_dump(exclude_unset=True))
+    if current.gmail_email:
+        if current.gmail_owner != ctx.principal.user_id or ctx.principal.logged_in_as:
+            raise Forbidden("Only the connected Gmail owner can edit this campaign.")
+        if changes.get("sender_identity_id", current.sender_identity_id) != current.sender_identity_id:
+            raise Unprocessable("Create a new campaign to change Gmail senders.")
+        changes.update(
+            {
+                k: v
+                for k, v in {"open_tracking": False, "link_tracking": False, "stop_on_reply": True}.items()
+                if k in changes
+            }
+        )
     calendly_changed = "calendly" in changes
     changes.pop("calendly", None)
     if current.launch_status != "not_launched" and set(changes) - EDITABLE_AFTER_LAUNCH:
@@ -256,6 +268,15 @@ async def request_launch(
     if current.launch_status == "launching":
         raise Conflict("This campaign is already launching.", code="campaign_launching")
     await ensure_access(conn, settings)
+    if current.gmail_email:
+        if not settings.gmail_client_id or not settings.gmail_client_secret:
+            raise Unprocessable("Configure Google OAuth before launching.")
+        if not await conn.fetchval("select app.gmail_launch($1,'launch')", campaign_id):
+            raise Unprocessable(
+                "Check your connected Gmail account and ready buyers. Only the mailbox owner can launch."
+            )
+        await record(conn, ctx, "campaign.launch_requested", target_table="campaigns", target_id=campaign_id)
+        return await get_campaign(conn, campaign_id)
     provider = "instantly" if current.channel == "email" else "heyreach"
     if not await conn.fetchval("select exists(select 1 from public.integrations where provider = $1)", provider):
         raise Unprocessable(f"Connect {provider.title()} in Settings first.", code=f"{provider}_not_connected")
@@ -294,6 +315,17 @@ async def request_running(
     current = await get_campaign(conn, campaign_id)
     if current.launch_status != "launched":
         raise Conflict("Only a launched campaign can be paused or resumed.", code="campaign_not_launched")
+    if current.gmail_email:
+        if not await conn.fetchval("select app.gmail_launch($1,$2)", campaign_id, "resume" if running else "pause"):
+            raise Unprocessable("Reconnect Gmail as the mailbox owner before resuming.")
+        await record(
+            conn,
+            ctx,
+            "campaign.resumed" if running else "campaign.paused",
+            target_table="campaigns",
+            target_id=campaign_id,
+        )
+        return
     stamp = await conn.fetchval("select extract(epoch from now())::bigint")
     await queue.enqueue(
         "set_campaign_running",
@@ -409,10 +441,20 @@ async def create_from_brief(
     if row is None:
         raise NotFound("Those answers don't exist.", code="submission_not_found")
     p: dict[str, Any] = row["payload"]
-    if p.get("sender") != "instantly" or not p.get("sender_emails"):
-        raise Unprocessable("Only answers that send from Instantly mailboxes can become a campaign.", code="no_mailbox")
+    personal = p.get("sender") == "personal"
+    if p.get("sender") not in ("instantly", "personal") or not p.get("sender_emails"):
+        raise Unprocessable("Choose a connected mailbox.", code="no_mailbox")
     mailboxes = [str(m).lower() for m in p["sender_emails"]]
     async with as_worker(pool, ctx.tenant_id) as wconn:
+        if personal and (
+            not row["in_app"]
+            or ctx.principal.logged_in_as
+            or len(mailboxes) != 1
+            or not await wconn.fetchval(
+                "select 1 from app.gmail_accounts where owner_id=$1 and email=$2", ctx.principal.user_id, mailboxes[0]
+            )
+        ):
+            raise Unprocessable("Connect your Gmail account in Settings first.")
         try:
             config = await provider_config(wconn, crypto, ctx.tenant_id, "hubspot")
         except JobFailed as exc:
@@ -436,8 +478,12 @@ async def create_from_brief(
         log.error("campaign.from_brief_hubspot_failed", status=exc.status, error_code="hubspot_failed")
         raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
 
-    sender_id = await conn.fetchval(
-        "select id from public.sender_identities where lower(instantly_eaccount) = $1 limit 1", mailboxes[0]
+    sender_id = (
+        None
+        if personal
+        else await conn.fetchval(
+            "select id from public.sender_identities where lower(instantly_eaccount) = $1 limit 1", mailboxes[0]
+        )
     )
     if sender_id is None:
         sender_id = await conn.fetchval(
@@ -445,7 +491,7 @@ async def create_from_brief(
             " returning id",
             mailboxes[0].split("@")[0].replace(".", " ").title(),
             (supplier.get("name") or p["supplier"].get("name") or None),
-            mailboxes[0],
+            None if personal else mailboxes[0],
         )
     banner = await conn.fetchval(
         "select public_token from public.brief_files where submission_id = $1 and purpose = 'banner'"
@@ -471,6 +517,7 @@ async def create_from_brief(
             "banner_position": p.get("banner_position") or body.banner_position,
             "cc_email": p.get("cc") or None,
             "extra_mailboxes": mailboxes[1:],
+            **({"stop_on_reply": True, "open_tracking": False, "link_tracking": False} if personal else {}),
         }
     )
     campaign = await create_campaign(conn, ctx, crypto, values)
@@ -478,6 +525,7 @@ async def create_from_brief(
         conn,
         campaign.id,
         {
+            **({"gmail_email": mailboxes[0], "gmail_owner": ctx.principal.user_id} if personal else {}),
             "signature_image_url": f"{settings.app_url.rstrip('/')}/api/public/files/{signature_token}"
             if signature_token
             else None,

@@ -112,6 +112,8 @@ class CampaignCounts(BaseModel):
 
 
 class CampaignOut(BaseModel):
+    gmail_email: str | None = None
+    gmail_owner: UUID | None = None
     id: UUID
     name: str
     channel: Channel

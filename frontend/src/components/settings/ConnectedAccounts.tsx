@@ -1,5 +1,6 @@
 "use client";
 
+import { GmailAccount } from "./GmailAccount";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { api, errorMessage, type Integration, type Provider } from "@/lib/api";
@@ -72,6 +73,7 @@ export function ConnectedAccounts() {
       </div>
       {loadError && <p className="notice notice-error">{loadError}</p>}
       <div className="rows">
+        <GmailAccount />
         {ORDER.map((provider) => {
           const meta = PROVIDERS[provider];
           const saved = items?.find((i) => i.provider === provider);

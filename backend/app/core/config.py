@@ -48,6 +48,8 @@ class Settings(BaseSettings):
 
     # Where the web app lives; Stripe sends people back here after checkout and the billing portal.
     app_url: str = "http://localhost:3000"
+    gmail_client_id: str = ""
+    gmail_client_secret: SecretStr | None = None
 
     # Stripe (platform account, one key). Billing is on only when the key and price are set; production
     # refuses to start without them, so a missing setting can never mean "everything is free".

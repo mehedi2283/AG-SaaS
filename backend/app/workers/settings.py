@@ -21,6 +21,7 @@ from app.domain.reports.jobs import weekly_reports
 from app.llm.client import LlmClient
 from app.queue import QUEUE_IMPORTS, QUEUE_LLM, QUEUE_REPLIES, QUEUE_SYNC, ArqQueue
 from app.workers import jobs
+from app.workers.gmail import gmail_tick
 from app.workers.limits import RateLimiter
 from app.workers.maintenance import purge_imports, reconcile_stuck
 
@@ -75,6 +76,7 @@ SyncWorker = _worker(
     QUEUE_SYNC,
     max_jobs=6,
     cron_jobs=[
+        cron(gmail_tick, second=10),
         cron(reconcile_stuck, minute=set(range(0, 60, 5)), run_at_startup=True),
         cron(purge_imports, minute=17),
         cron(weekly_reports, weekday="sat", hour=9, minute=0),

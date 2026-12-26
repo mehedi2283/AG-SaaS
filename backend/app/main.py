@@ -159,6 +159,9 @@ def create_app(
         buyer_searches.router,
     ):
         app.include_router(router, prefix="/v1")
+    from app.api.v1.gmail import router as gmail_router
+
+    app.include_router(gmail_router, prefix="/v1")
     app.include_router(webhooks_router)
     app.include_router(public_api.router)
     return app

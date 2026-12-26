@@ -10,7 +10,7 @@ export function CampaignLaunch({ campaign, onChanged }: { campaign: Campaign; on
   const { can, toast } = useWorkspace();
   const [busy, setBusy] = useState(false);
   const n = campaign.counts;
-  const provider = campaign.channel === "email" ? "Instantly" : "HeyReach";
+  const provider = campaign.gmail_email ? "Gmail" : campaign.channel === "email" ? "Instantly" : "HeyReach";
   const working = n.generating > 0 || campaign.launch_status === "launching";
 
   useEffect(() => {
@@ -38,6 +38,8 @@ export function CampaignLaunch({ campaign, onChanged }: { campaign: Campaign; on
   return (
     <section className="next-step" aria-live="polite">
       <div>
+        {campaign.gmail_email && <p className="row-desc">Gmail · {campaign.gmail_email} · {n.replied} replied · Read replies in Gmail</p>}
+        {campaign.gmail_email && campaign.launch_error && <p role="alert">{campaign.launch_error}</p>}
         {n.generating > 0 ? (
           <>
             <p className="row-name">Writing messages…</p>
