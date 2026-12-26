@@ -36,12 +36,6 @@ git checkout --quiet main
 git pull --ff-only --quiet origin main
 git log --oneline -1
 
-echo "==> Checking out the previous version for /v2 (frozen branch claude/v2-frozen)"
-git fetch --quiet origin claude/v2-frozen
-git worktree remove --force infra/.v2 2>/dev/null || rm -rf infra/.v2
-git worktree prune
-git worktree add --quiet --detach infra/.v2 FETCH_HEAD
-
 echo "==> Applying new migrations"
 for f in infra/supabase/migrations/*.sql; do
   name="$(basename "$f")"

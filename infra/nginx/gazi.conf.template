@@ -79,10 +79,6 @@ server {
     proxy_pass http://supabase-kong:8000/auth/v1/;
   }
 
-  location /v2 {
-    proxy_pass http://frontend-v2:3000;
-  }
-
   location / {
     proxy_pass http://frontend:3000;
   }

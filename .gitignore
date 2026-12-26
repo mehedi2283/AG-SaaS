@@ -24,7 +24,6 @@ out/
 *.tsbuildinfo
 
 # Runtime data
-infra/.v2/
 infra/data/
 *.log
 

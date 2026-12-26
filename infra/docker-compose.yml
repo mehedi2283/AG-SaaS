@@ -60,19 +60,6 @@ services:
     restart: unless-stopped
     networks: [gazi]
 
-  # The previous version of the web app, kept at /v2 while the new one takes the main address. Built from the
-  # frozen branch `claude/v2-frozen`, which infra/deploy.sh checks out into infra/.v2.
-  frontend-v2:
-    build:
-      context: ./.v2/frontend
-      args:
-        NEXT_PUBLIC_SUPABASE_URL: https://${GAZI_DOMAIN}
-        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
-        NEXT_PUBLIC_API_PUBLIC_URL: https://${GAZI_DOMAIN}
-        NEXT_PUBLIC_BASE_PATH: /v2
-    restart: unless-stopped
-    networks: [gazi]
-
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
@@ -84,7 +71,7 @@ services:
       - certbot-www:/var/www/certbot:ro
       - letsencrypt:/etc/letsencrypt:ro
     networks: [gazi, supabase]
-    depends_on: [api, frontend, frontend-v2]
+    depends_on: [api, frontend]
 
   certbot:
     image: certbot/certbot:v3.0.1
