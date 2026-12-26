@@ -769,6 +769,8 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                       </select>
                     </div>
                   )}
+                  <div className={embedded ? "draft-toolbar" : "gz-stack"}>
+                    {embedded && <h3 className="gz-label">Latest draft</h3>}
                   {exampleStream ? (
                     <button className="gz-btn" type="button" onClick={() => exampleStream.abort()}>
                       {searching ? "Searching the web… Stop" : "Writing… Stop"}
@@ -783,6 +785,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                       {embedded ? (example ? "New draft" : "Create draft") : (example ? "Write a new one" : "Write the example")}
                     </button>
                   )}
+                  </div>
                   <label htmlFor="b-example" className="sr-only">
                     Latest draft
                   </label>

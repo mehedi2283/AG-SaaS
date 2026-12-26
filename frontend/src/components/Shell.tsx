@@ -1,5 +1,6 @@
 "use client";
 
+import { basePath } from "@/lib/base";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -25,6 +26,7 @@ const NAV: Destination[] = [
   { href: "/admin", label: "Superuser", icon: "shield", group: "Manage" },
 ];
 
+const railKey = `gazi${basePath}:compact-nav`;
 const ROLE_LABEL = { owner: "Owner", admin: "Admin", member: "Member", viewer: "Viewer" } as const;
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -38,6 +40,15 @@ function WorkspaceFrame({ children }: { children: ReactNode }) {
   const drawer = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLDialogElement>(null);
   const [searching, setSearching] = useState(false);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    try { setCompact(localStorage.getItem(railKey) === "1"); } catch { /* Storage may be disabled. */ }
+  }, []);
+  function toggleRail() {
+    setCompact(!compact);
+    try { localStorage.setItem(railKey, compact ? "0" : "1"); } catch { /* Keep the in-memory preference. */ }
+  }
+  const toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
   const onAdmin = pathname.startsWith("/admin");
   const ungated = onAdmin || pathname.startsWith("/account");
   const noPlan = billing?.enabled && billing.access === "none";
@@ -92,6 +103,15 @@ function WorkspaceFrame({ children }: { children: ReactNode }) {
     }}>
       <div className="rail-brand">
         <Link href="/overview" className="wordmark"><GaziLogo /></Link>
+        <button type="button" className="icon-action rail-toggle" title={toggleLabel}
+          aria-label={toggleLabel} aria-expanded={!compact} onClick={toggleRail}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="4" width="20" height="16" rx="3" />
+            <path d="M9 4v16" />
+            <path d={compact ? "m14 9 3 3-3 3" : "m17 9-3 3 3 3"} />
+          </svg>
+        </button>
         <button type="button" className="icon-action mobile-only" aria-label="Close menu" onClick={() => drawer.current?.close()}>
           <Icon name="close" />
         </button>
@@ -101,9 +121,9 @@ function WorkspaceFrame({ children }: { children: ReactNode }) {
         {nav.map((item, i) => (
           <div key={item.href}>
             {nav[i - 1]?.group !== item.group && <p className="rail-group">{item.group}</p>}
-            <Link href={item.href} className="rail-link" aria-current={current === item ? "page" : undefined}>
+            <Link href={item.href} className="rail-link" title={compact ? item.label : undefined} aria-current={current === item ? "page" : undefined}>
               <Icon name={item.icon} />
-              {item.label}
+              <span className="rail-label">{item.label}</span>
               {item.href === "/replies" && !!waiting && <span className="rail-count num">{waiting}</span>}
             </Link>
           </div>
@@ -131,7 +151,7 @@ function WorkspaceFrame({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="shell">
+    <div className="shell" data-compact={compact}>
       {navigation}
       <dialog className="nav-drawer" aria-label="Navigation" ref={drawer}
         onClick={(event) => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
