@@ -541,6 +541,13 @@ async def test_answers_filled_in_the_app_become_a_campaign(
         f"/public/brief/{token}/files", params={"name": "b.png", "purpose": "banner"}, content=png
     )
     assert up.status_code == 201, up.text
+    sig_path = f"/public/brief/{token}/files?name=logo.png&purpose=signature"
+    for bad in (b"%PDF-1.4", png + b"x" * 1048576):
+        assert (await bapi.client.post(sig_path, content=bad)).status_code == 422
+    logo = await bapi.client.post(sig_path, content=png)
+    assert logo.status_code == 201, logo.text
+    public_path = logo.json()["url"].removeprefix("/api")
+    assert (await bapi.client.get(public_path)).status_code == 404
     lookup = "/v1/brief-links/buyer-contacts"
     result = await bapi.client.post(lookup, headers=headers, json={"buyers": ["1", "3"]})
     assert result.status_code == 200, result.text
@@ -551,6 +558,7 @@ async def test_answers_filled_in_the_app_become_a_campaign(
     body = _brief(
         lead_list=None,
         recipient_keys=[contacts[1]["key"]],
+        signature_file_id=logo.json()["id"],
         sender_emails=["abbas@send.example", "zara@send.example"],
         signature="Abbas Husain",
         banner_position="bottom",
@@ -582,6 +590,13 @@ async def test_answers_filled_in_the_app_become_a_campaign(
     assert steps[-1]["angle"].startswith("Breakup")
     assert c["example_instructions"] == "Introduce the spice range." and c["example_versions"] == ["v1", "v2"]
     assert c["example_email"].startswith("Subject: Spice range") and "Jindal Home" in c["offer_summary"]
+    assert (await bapi.client.get(public_path)).content == png
+    assert superuser.execute("select signature_image_url from public.campaigns where id=%s", [c["id"]]).fetchone() == (
+        "https://app.example.com" + logo.json()["url"],
+    )
+    assert superuser.execute(
+        "select signature_image_url from public.sender_identities where id=%s", [c["sender_identity_id"]]
+    ).fetchone() == (None,)
     assert c["banner_position"] == "bottom" and c["banner_url"] == "https://app.example.com" + up.json()["url"]
     assert c["cc_email"] == "sales@husainaglobal.com" and c["extra_mailboxes"] == ["zara@send.example"]
     sender = superuser.execute(

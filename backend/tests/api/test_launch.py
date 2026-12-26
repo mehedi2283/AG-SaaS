@@ -182,3 +182,24 @@ async def test_launch_needs_a_connected_account(lapi: LeadsHarness, seed: Seed) 
     campaign = await new_campaign(lapi, headers)
     r = await lapi.client.post(f"/v1/campaigns/{campaign['id']}/launch", headers=headers)
     assert r.status_code == 422 and r.json()["error_code"] == "instantly_not_connected"
+
+
+async def test_campaign_logo_overrides_sender_on_every_step(
+    lapi: LeadsHarness, seed: Seed, settings: Settings, superuser: psycopg.Connection
+) -> None:
+    tenant_id, headers, campaign = await ready_campaign(lapi, seed, settings)
+    logo = "https://app.example.com/development/api/public/files/campaign-logo"
+    superuser.execute("update public.campaigns set signature_image_url=%s where id=%s", [logo, campaign["id"]])
+    result = await lapi.client.post(f"/v1/campaigns/{campaign['id']}/launch", headers=headers)
+    assert result.status_code == 202
+    calls: list[tuple[str, str, Any]] = []
+    ctx = launch_ctx(lapi, settings, instantly(calls))
+    await launch_campaign(ctx, str(tenant_id), *lapi.queue.jobs[-1]["args"])
+    leads = [c[2] for c in calls if c[1] == "/api/v2/leads"]
+    assert len(leads) == 2
+    for lead in leads:
+        for step in (1, 2):
+            html = lead["custom_variables"][f"personalization_{step}"]
+            assert html.count(logo) == 1 and "sig.png" not in html
+            assert html.index("Export Manager") < html.index(logo)
+            assert 'width="240"' in html

@@ -123,6 +123,36 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
   const [versionInfo, setVersionInfo] = useState<{ context: string; note: string; sources: typeof findings }[]>([]);
   const [inspector, setInspector] = useState("Versions");
   const [finalEmail, setFinalEmail] = useState(""); // what is saved and sent: a chosen version, edited freely
+  const [logo, setLogo] = useState<{ id: string; url: string; name: string } | null>(null);
+  const [logoError, setLogoError] = useState("");
+  useEffect(() => () => { if (logo) URL.revokeObjectURL(logo.url); }, [logo]);
+
+  async function addLogo(file: File) {
+    setLogoError("");
+    if (!["image/png", "image/jpeg"].includes(file.type) || !file.size || file.size > MB) {
+      setLogoError("Choose a PNG or JPEG image up to 1 MB.");
+      return;
+    }
+    setUploading(true);
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const query = new URLSearchParams({ purpose: "signature", name: file.name });
+      const result = await fetch(`${basePath}/api/public/brief/${encodeURIComponent(token)}/files?${query}`, {
+        method: "POST", body: file, headers: { "content-type": file.type },
+      });
+      if (!result.ok) throw new Error(await problem(result));
+      const saved = (await result.json()) as { id: string };
+      setLogo({ id: saved.id, name: file.name, url });
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      setLogoError(err instanceof Error && !(err instanceof DOMException) ? err.message : "Could not load that image. Try another PNG or JPEG.");
+    } finally {
+      setUploading(false);
+    }
+  }
   const [signature, setSignature] = useState("");
   const [bannerPosition, setBannerPosition] = useState<"top" | "middle" | "bottom">("middle");
   // What the example was written for; changing supplier, buyer or prompt means writing it again.
@@ -390,6 +420,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
           versions,
           banner_position: bannerPosition,
           signature: signature.trim() || null,
+          signature_file_id: logo?.id,
           file_ids: files.map((f) => f.id),
           model: model || options.default_model,
           revisions,
@@ -1061,6 +1092,29 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                     />
                     <p className="gz-hint">Added under every email.</p>
                   </div>
+                  <div className="gz-field">
+                    <label htmlFor="signature-image">Signature image (optional)</label>
+                    <div className="signature-image-controls">
+                      {logo && <>
+                        {/* eslint-disable-next-line @next/next/no-img-element -- local upload preview */}
+                        <img src={logo.url} alt="Selected signature" />
+                        <span>{logo.name}</span>
+                      </>}
+                      <input id="signature-image" className="sr-only" type="file" accept="image/png,image/jpeg"
+                        disabled={locked} onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (file) void addLogo(file);
+                        }} />
+                      <label className="gz-btn gz-btn-small" htmlFor="signature-image">
+                        {uploading ? "Uploading…" : logo ? "Replace image" : "Upload image"}
+                      </label>
+                      {logo && <button className="gz-btn gz-btn-small gz-btn-quiet" type="button" disabled={locked}
+                        onClick={() => { setLogo(null); setLogoError(""); }}>Remove</button>}
+                    </div>
+                    {logoError && <p className="gz-error" role="alert">{logoError}</p>}
+                    <p className="gz-hint">PNG or JPEG up to 1 MB. Appears below your signature in this campaign, including follow-ups and replies. Anyone with the image link can view it.</p>
+                  </div>
                   {bannerFiles.length > 0 && (
                     <div className="gz-field">
                       <label htmlFor="b-banner-pos">Banner position</label>
@@ -1094,6 +1148,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                     banners={bannerFiles.filter((f) => f.url).map((f) => ({ src: f.url ?? "", alt: f.name }))}
                     position={bannerPosition}
                     signature={signature}
+                    signatureImage={logo?.url}
                   />
                   </FinalVersions>
                 </div>

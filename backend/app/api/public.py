@@ -113,7 +113,7 @@ async def upload_file(
     token: str,
     request: Request,
     name: str = "file",
-    purpose: Literal["reference", "banner"] = "reference",
+    purpose: Literal["reference", "banner", "signature"] = "reference",
     pool: asyncpg.Pool = Depends(get_pool),
 ) -> BriefFileOut:
     """Raw file body (like CSV imports), name in the query. PDF, PNG or JPEG, under 25 MB."""

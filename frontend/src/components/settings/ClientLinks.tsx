@@ -13,7 +13,7 @@ type Submission = {
   id: string;
   link_id: string;
   payload: Record<string, unknown>;
-  files?: { id: string; name: string; size_bytes: number; purpose?: "reference" | "banner"; url?: string | null }[];
+  files?: { id: string; name: string; size_bytes: number; purpose?: "reference" | "banner" | "signature"; url?: string | null }[];
   created_at: string;
 };
 
@@ -266,6 +266,7 @@ function Answer({ submission }: { submission: Submission }) {
                   {f.name}
                 </button>{" "}
                 <span className="muted small">({Math.max(1, Math.round(f.size_bytes / 1024))} KB)</span>
+                {f.purpose === "signature" && <span className="muted small"> · signature image</span>}
                 {f.purpose === "banner" && f.url && (
                   <>
                     {" "}

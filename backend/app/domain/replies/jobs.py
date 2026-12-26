@@ -149,7 +149,8 @@ async def _context(conn: asyncpg.Connection, reply_id: UUID) -> asyncpg.Record:
     row = await conn.fetchrow(
         """
         select r.*, l.first_name, l.last_name, l.title, l.company, l.industry, l.city, l.country, l.company_size,
-               c.offer_summary, c.offer_details, c.attachment_url, c.sender_identity_id, c.channel as campaign_channel,
+               c.signature_image_url as campaign_signature_image, c.offer_summary, c.offer_details,
+               c.attachment_url, c.sender_identity_id, c.channel as campaign_channel,
                (select m.body from public.lead_messages m where m.lead_id = r.lead_id and m.status = 'pushed'
                  order by m.step desc limit 1) as our_message
           from public.replies r
@@ -395,7 +396,10 @@ async def send_reply(ctx: dict[str, Any], tenant_id: UUID, reply_id: str) -> dic
     try:
         async with ctx["limits"].slot(tenant_id, provider):
             if provider == "instantly":
-                html_body = email_body(full_text, signature, sender["signature_image_url"] if sender else None)
+                image = reply["campaign_signature_image"] or (sender["signature_image_url"] if sender else None)
+                html_body = email_body(
+                    full_text, signature, image, signature_width=240 if reply["campaign_signature_image"] else 600
+                )
                 subject = thread.get("subject") or ""
                 await InstantlyClient(ctx["http"], config["api_key"]).reply(
                     eaccount=thread.get("eaccount") or (sender["instantly_eaccount"] if sender else ""),

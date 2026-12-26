@@ -74,6 +74,7 @@ class BriefIn(BaseModel):
     example: str = Field(min_length=1, max_length=10000)  # the final email: chosen from the versions, maybe edited
     versions: list[Annotated[str, Field(max_length=10000)]] = Field(default_factory=list, max_length=30)  # AI drafts
     banner_position: Literal["top", "middle", "bottom"] = "middle"  # top / after the first paragraph / above signature
+    signature_file_id: UUID | None = None
     signature: str | None = Field(default=None, max_length=2000)  # stored encrypted, never in the payload (rule 2)
     file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_FILES)
     model: str | None = Field(default=None, max_length=60)  # the model the example was written with
@@ -119,7 +120,7 @@ class BriefFileOut(BaseModel):
     name: str
     content_type: str
     size_bytes: int
-    purpose: Literal["reference", "banner"] = "reference"
+    purpose: Literal["reference", "banner", "signature"] = "reference"
     url: str | None = None  # banners only: the public image address used in the email
 
 

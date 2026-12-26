@@ -5,6 +5,7 @@ export function EmailPreview(props: {
   banners: { src: string; alt: string }[];
   position: "top" | "middle" | "bottom";
   signature: string;
+  signatureImage?: string;
 }) {
   const [subjectLine, ...rest] = props.text.split("\n");
   const hasSubject = subjectLine.toLowerCase().startsWith("subject:");
@@ -28,6 +29,10 @@ export function EmailPreview(props: {
         <div className="muted" style={{ whiteSpace: "pre-wrap" }}>
           {props.signature.trim()}
         </div>
+      )}
+      {props.signatureImage && (
+        // eslint-disable-next-line @next/next/no-img-element -- preview the selected file at its email width
+        <img src={props.signatureImage} alt="Signature" width={240} />
       )}
     </div>
   );

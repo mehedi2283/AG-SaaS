@@ -452,6 +452,12 @@ async def create_from_brief(
         " and public_token is not null order by created_at limit 1",
         submission_id,
     )
+    signature_token = await conn.fetchval(
+        "select public_token from public.brief_files where submission_id=$1 and purpose='signature'",
+        submission_id,
+    )
+    if signature_token and not settings.app_url.startswith("https://"):
+        raise Unprocessable("Signature images require an HTTPS app URL.", code="signature_https_required")
     # model_copy: the answers were checked when they were saved; a local app_url isn't https.
     values = body.model_copy(
         update={
@@ -472,6 +478,9 @@ async def create_from_brief(
         conn,
         campaign.id,
         {
+            "signature_image_url": f"{settings.app_url.rstrip('/')}/api/public/files/{signature_token}"
+            if signature_token
+            else None,
             "example_instructions": (p.get("prompt") or "")[:4000] or None,
             "example_email": (p.get("example") or "")[:10000] or None,
             "example_versions": [str(v)[:10000] for v in (p.get("versions") or [])][-30:],

@@ -17,14 +17,17 @@ def to_html(text: str) -> str:
     return "".join(f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>" for p in paragraphs)
 
 
-def signature_block(signature: str | None, image_url: str | None, *, html_mode: bool = True) -> str:
+def signature_block(signature: str | None, image_url: str | None, *, html_mode: bool = True, width: int = 600) -> str:
     if not html_mode:
         return f"\n\n{signature.strip()}" if signature else ""
     parts = []
     if signature:
         parts.append(to_html(signature) if not _HAS_TAGS.search(signature) else signature)
     if image_url and image_url.startswith("https://"):
-        parts.append(f'<img src="{html.escape(image_url, quote=True)}" alt="Signature" width="600" />')
+        parts.append(
+            f'<img src="{html.escape(image_url, quote=True)}" alt="Signature" '
+            f'style="display:block;max-width:100%;height:auto" width="{width}" />'
+        )
     return "".join(parts)
 
 
@@ -42,6 +45,8 @@ def email_body(
     image_url: str | None,
     banner_url: str | None = None,
     banner_position: str = "middle",
+    *,
+    signature_width: int = 600,
 ) -> str:
     """The email's HTML. A banner goes at the top, after the first paragraph ("middle", the default: a cold email
     that opens with an image reads as marketing), or at the bottom just above the signature."""
@@ -53,7 +58,7 @@ def email_body(
         body = body + banner
     else:
         body = banner + body
-    return body + signature_block(signature, image_url)
+    return body + signature_block(signature, image_url, width=signature_width)
 
 
 def linkedin_body(text: str) -> str:

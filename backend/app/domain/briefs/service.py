@@ -407,10 +407,20 @@ async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, to
         if payload["has_signature"]:
             assert body.signature is not None
             await _save_signature(conn, crypto, tenant_id, submission_id, body.signature.strip())
+        if body.signature_file_id:
+            linked = await conn.execute(
+                "update public.brief_files set submission_id=$1 where link_id=$2 and id=$3 "
+                "and submission_id is null and purpose='signature'",
+                submission_id,
+                link_id,
+                body.signature_file_id,
+            )
+            if linked != "UPDATE 1":
+                raise Unprocessable("Choose a valid signature image.", code="invalid_signature_image")
         if body.file_ids:
             kept = await conn.execute(
                 "update public.brief_files set submission_id = $1"
-                " where link_id = $2 and submission_id is null and id = any($3::uuid[])",
+                " where link_id = $2 and submission_id is null and purpose <> 'signature' and id = any($3::uuid[])",
                 submission_id,
                 link_id,
                 body.file_ids,
@@ -656,7 +666,11 @@ _FILE_TYPES = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd8\x
 
 
 async def upload_file(
-    pool: asyncpg.Pool, token: str, name: str, data: bytes, purpose: Literal["reference", "banner"] = "reference"
+    pool: asyncpg.Pool,
+    token: str,
+    name: str,
+    data: bytes,
+    purpose: Literal["reference", "banner", "signature"] = "reference",
 ) -> BriefFileOut:
     """Stores an upload for this link. The type comes from the file's own first bytes, not the client's claim."""
     link_id, tenant_id, _ = await _resolve(pool, token)
@@ -667,8 +681,9 @@ async def upload_file(
         raise Unprocessable("Upload a PDF, PNG or JPEG file.", code="brief_file_type")
     if purpose == "banner" and content_type == "application/pdf":
         raise Unprocessable("A banner must be a PNG or JPEG image.", code="banner_not_image")
-    # A banner is shown in the email, so it gets a public address; the long random token is the only way to it.
-    public_token = secrets.token_urlsafe(32) if purpose == "banner" else None
+    if purpose == "signature" and (content_type == "application/pdf" or len(data) > 1048576):
+        raise Unprocessable("Use a PNG or JPEG up to 1 MB.", code="invalid_signature_image")
+    public_token = secrets.token_urlsafe(32) if purpose in ("banner", "signature") else None
     name = (name.strip().replace("/", "_").replace("\\", "_") or "file")[:200]
     async with as_worker(pool, tenant_id) as conn:
         recent = await conn.fetchval(
@@ -718,7 +733,7 @@ async def _link_files(
         return []
     rows = await conn.fetch(
         "select name, content_type, data, purpose from public.brief_files"
-        " where link_id = $1 and id = any($2::uuid[]) order by created_at",
+        " where link_id = $1 and purpose <> 'signature' and id = any($2::uuid[]) order by created_at",
         link_id,
         file_ids,
     )

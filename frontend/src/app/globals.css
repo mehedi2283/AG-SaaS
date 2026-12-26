@@ -811,3 +811,8 @@ body .btn-primary:hover:not(:disabled), body .gz-btn-primary:hover:not(:disabled
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:0s !important; scroll-behavior:auto !important; }
 }
+.signature-image-controls { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.signature-image-controls > img { max-width:112px; max-height:60px; object-fit:contain; }
+.signature-image-controls > span { overflow-wrap:anywhere; font-size:13px; }
+.signature-image-controls input:focus-visible + label { outline:2px solid var(--gz-accent); outline-offset:3px; }
+.signature-image-controls input:disabled + label { opacity:.55; pointer-events:none; }
