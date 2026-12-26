@@ -20,7 +20,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         {development && (
           <div style={{ padding: "6px 12px", textAlign: "center", background: "#ffdf97", color: "#492c07", fontSize: 13 }}>
-            <strong>Development</strong> · Test data only · Sending disabled
+            <strong>Development</strong> · Real emails and CRM updates are enabled
           </div>
         )}
         {children}

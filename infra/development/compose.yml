@@ -10,6 +10,7 @@ x-runtime: &runtime
 x-app: &app
   <<: *runtime
   image: gazi-development-api
+  networks: [sandbox, providers]
   env_file: .env.api
   environment: {GAZI_REDIS_URL: "redis://redis:6379/0"}
   volumes: [imports:/data/imports]
@@ -74,6 +75,7 @@ services:
 networks:
   sandbox: {internal: true}
   edge: {}
+  providers: {}
 volumes:
   database: {}
   imports: {}

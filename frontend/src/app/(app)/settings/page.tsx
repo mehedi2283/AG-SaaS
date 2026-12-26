@@ -51,7 +51,7 @@ export default function SettingsPage() {
       {dot && (development ? (
         <section className="section">
           <h2 className="section-title">Dot (MCP)</h2>
-          <p className="row-desc">Live Dot connections are disabled in development. This workspace uses test data only.</p>
+          <p className="row-desc">Dot stays connected to the production workspace. Development has separate records and uses real provider accounts.</p>
         </section>
       ) : <DotSettings key={active.tenant_id} />)}
       <div hidden={dot}>
