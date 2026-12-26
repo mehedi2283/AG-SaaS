@@ -11,6 +11,7 @@ x-app: &app
   <<: *runtime
   image: gazi-development-api
   env_file: .env.api
+  environment: {GAZI_REDIS_URL: "redis://redis:6379/0"}
   volumes: [imports:/data/imports]
   depends_on: [redis, db, auth]
 services:
