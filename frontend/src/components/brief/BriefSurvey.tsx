@@ -1,5 +1,6 @@
 "use client";
 
+import { VersionCopy, VersionText } from "./VersionCopy";
 import { basePath } from "@/lib/base";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
@@ -852,12 +853,13 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                     <ol className="gz-versions">
                       {versions.map((v, i) => (
                         <li key={i}>
+                          <VersionCopy whole text={v} label={`Copy version ${i + 1}`} />
                           <details open={!embedded && i === versions.length - 1}>
                             <summary>
                               Version {i + 1}
                               <span>{embedded ? (i === versions.length - 1 ? "Latest" : "View") : i === 0 ? "First draft" : `After change ${i}`}</span>
                             </summary>
-                            <div className="gz-version-text">{v}</div>
+                            <VersionText draft={v} version={i + 1} />
                             <div className="gz-inline">
                               <button
                                 className="gz-btn gz-btn-small"
@@ -869,13 +871,6 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                                 }}
                               >
                                 Use as final email
-                              </button>
-                              <button
-                                className="gz-btn gz-btn-small gz-btn-quiet"
-                                type="button"
-                                onClick={() => void navigator.clipboard.writeText(v)}
-                              >
-                                Copy
                               </button>
                             </div>
                           </details>
