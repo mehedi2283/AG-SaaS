@@ -33,7 +33,7 @@ export default function CampaignsPage() {
           <span className="icon-tile"><Icon name="campaign" size={22} /></span>
           <h2>No campaigns yet</h2>
           <p className="muted">
-            {can("admin") ? "Start with a supplier and contact list, then review your email and set the schedule." :
+            {can("admin") ? "Choose a supplier, buyers and recipients, then review your email and set the schedule." :
               "Ask an owner or admin to set up the first campaign."}
           </p>
           {can("admin") && <Link href="/campaigns/new" className="btn btn-primary">Create your first campaign</Link>}

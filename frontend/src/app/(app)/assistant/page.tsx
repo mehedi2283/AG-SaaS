@@ -115,7 +115,7 @@ function Answer({ topic }: { topic: Question["id"] }) {
   }
   if (topic === "audience") {
     return (
-      <p>The HubSpot contact list sets the audience during setup. The buyer companies guide the example email.
+      <p>Choose buyer companies, then check the HubSpot contacts you want to email.
         Review the Buyers tab in your <Link href="/campaigns">campaign</Link> before launch.</p>
     );
   }

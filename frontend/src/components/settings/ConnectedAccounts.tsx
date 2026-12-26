@@ -13,7 +13,7 @@ const PROVIDERS: Record<Provider, Meta> = {
   apollo: { name: "Apollo", use: "Finds and enriches buyers", fields: [{ key: "api_key", label: "API key", secret: true }] },
   hubspot: {
     name: "HubSpot",
-    use: "Your suppliers, buyers and lead lists",
+    use: "Your suppliers, buyers and contacts",
     fields: [
       {
         key: "api_key",
