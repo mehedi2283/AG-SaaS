@@ -399,9 +399,13 @@ async def create_from_brief(
 ) -> CampaignOut:
     """A campaign from the client page's answers (filled by a client, or inside the app): the supplier's HubSpot
     details become the offer, the final email / instructions / versions the example, the mailboxes + signature the
-    sender, the banner and Cc carry over, and the people in the chosen HubSpot contact list are imported as buyers.
+    sender, the banner and Cc carry over, and the selected HubSpot contacts are imported as buyers.
     HubSpot is read first, so nothing is created if it fails."""
-    row = await conn.fetchrow("select payload from public.brief_submissions where id = $1", submission_id)
+    row = await conn.fetchrow(
+        "select s.payload,l.in_app from public.brief_submissions s "
+        "join public.brief_links l on l.id=s.link_id where s.id=$1",
+        submission_id,
+    )
     if row is None:
         raise NotFound("Those answers don't exist.", code="submission_not_found")
     p: dict[str, Any] = row["payload"]
@@ -416,7 +420,18 @@ async def create_from_brief(
     hubspot = HubSpotClient(http, config["api_key"])
     try:
         supplier = await hubspot.company(str(p["supplier"]["id"]))
-        people = await hubspot.list_contacts(str(p["lead_list"]["id"]))
+        if row["in_app"]:
+            keys = list(dict.fromkeys(p.get("recipient_keys", [])))
+            if not keys or p.get("lead_list"):
+                raise Unprocessable("Choose individual recipients again.", code="invalid_recipients")
+            contacts = await hubspot.buyer_contacts([b["id"] for b in p["buyers"]])
+            if not set(keys).issubset(contacts):
+                raise Unprocessable(
+                    "Contacts changed. Restart campaign setup to review recipients.", code="stale_recipients"
+                )
+            people = [{k: contacts[key][k] for k in _CSV_COLUMNS} for key in keys]
+        else:
+            people = await hubspot.list_contacts(str(p["lead_list"]["id"]))
     except ProviderError as exc:
         log.error("campaign.from_brief_hubspot_failed", status=exc.status, error_code="hubspot_failed")
         raise ServiceUnavailable("HubSpot didn't answer. Try again in a minute.", code="hubspot_unavailable") from exc
@@ -475,7 +490,7 @@ async def create_from_brief(
         async def chunks() -> AsyncIterator[bytes]:
             yield data
 
-        name = f"HubSpot {p['lead_list'].get('name') or 'list'}.csv"
+        name = "Selected buyer contacts.csv" if row["in_app"] else f"HubSpot {p['lead_list'].get('name') or 'list'}.csv"
         await leads.upload_import(
             conn, ctx, settings, queue, campaign_id=campaign.id, filename=name[:200], body=chunks()
         )

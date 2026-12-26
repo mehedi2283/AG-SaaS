@@ -64,9 +64,15 @@ def _hubspot(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, json={"results": [{"from": {"id": "1"}, "to": [{"toObjectId": 2}, {"toObjectId": 9}]}]}
         )
+    if request.url.path == "/crm/v4/associations/companies/contacts/batch/read":
+        return httpx.Response(
+            200, json={"results": [{"from": {"id": "1"}, "to": [{"toObjectId": i} for i in (501, 502, 503, 504)]}]}
+        )
     if request.url.path == "/crm/v3/objects/contacts/batch/read":
         people = {
             "501": {"email": "ravi@foodco.example", "firstname": "Ravi", "lastname": "Patel", "jobtitle": "Buyer"},
+            "503": {"email": "optout@example.com", "hs_email_optout": "true"},
+            "504": {"email": "other@example.com"},
             "502": {"email": "", "firstname": "No email"},  # skipped: a buyer needs an address
         }
         ids = [i["id"] for i in json.loads(request.content)["inputs"]]
@@ -535,7 +541,16 @@ async def test_answers_filled_in_the_app_become_a_campaign(
         f"/public/brief/{token}/files", params={"name": "b.png", "purpose": "banner"}, content=png
     )
     assert up.status_code == 201, up.text
+    lookup = "/v1/brief-links/buyer-contacts"
+    result = await bapi.client.post(lookup, headers=headers, json={"buyers": ["1", "3"]})
+    assert result.status_code == 200, result.text
+    contacts = result.json()
+    assert [r["email"] for r in contacts] == ["other@example.com", "ravi@foodco.example"]
+    assert (await bapi.client.post(lookup, headers=headers, json={"buyers": ["3"]})).json() == []
+    assert (await bapi.client.post(f"/public/brief/{token}", json=_brief())).status_code == 422
     body = _brief(
+        lead_list=None,
+        recipient_keys=[contacts[1]["key"]],
         sender_emails=["abbas@send.example", "zara@send.example"],
         signature="Abbas Husain",
         banner_position="bottom",
@@ -550,6 +565,12 @@ async def test_answers_filled_in_the_app_become_a_campaign(
     path = f"/v1/brief-submissions/{sid}/campaign"
     assert (await bapi.client.post(path, json={"name": "x", "channel": "email"}, headers=member)).status_code == 403
     campaign = {"name": "Jindal US", "channel": "email", "sequence_count": 3}
+    assert (await bapi.client.post(lookup, headers=member, json={"buyers": ["1"]})).status_code == 403
+    stale = _brief(lead_list=None, buyers=[{"id": "3", "name": "Spice Hub"}], recipient_keys=[contacts[1]["key"]])
+    submission = await bapi.client.post(f"/public/brief/{token}", json=stale)
+    stale_path = f"/v1/brief-submissions/{submission.json()['id']}/campaign"
+    rejected = await bapi.client.post(stale_path, json=campaign, headers=headers)
+    assert rejected.status_code == 422 and "stale_recipients" in rejected.text
     for invalid in ([0], [1, 2, 3], [0, 0, 1], [0, 1, 61]):
         r = await bapi.client.post(path, json={**campaign, "sequence_delays": invalid}, headers=headers)
         assert r.status_code == 422
@@ -571,7 +592,7 @@ async def test_answers_filled_in_the_app_become_a_campaign(
     imported = superuser.execute(
         "select original_filename, file_path from public.lead_imports where campaign_id = %s", [c["id"]]
     ).fetchone()
-    assert imported is not None and imported[0] == "HubSpot Spice importers.csv"
+    assert imported is not None and imported[0] == "Selected buyer contacts.csv"
     rows = Path(imported[1]).read_text().splitlines()  # noqa: ASYNC240 - a test reading a tiny file
     assert rows[0].startswith("email,first_name") and rows[1].startswith("ravi@foodco.example,Ravi") and len(rows) == 2
     assert any(j["function"] == "import_leads" for j in bapi.queue.jobs)

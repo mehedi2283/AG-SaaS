@@ -54,6 +54,10 @@ class BriefOptions(BaseModel):
     default_model: str  # the workspace's writing model
 
 
+class BuyerLookup(BaseModel):
+    buyers: list[Annotated[str, Field(pattern=r"^[0-9]{1,40}$")]] = Field(min_length=1, max_length=250)
+
+
 class BriefIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sender: Literal["instantly", "personal"]
@@ -62,7 +66,10 @@ class BriefIn(BaseModel):
     supplier: Choice
     buyers: list[Choice] = Field(min_length=1, max_length=250)  # the campaign applies the same setup to each
     example_for: Choice | None = None  # the buyer the example was written for (one of buyers)
-    lead_list: Choice
+    lead_list: Choice | None = None
+    recipient_keys: list[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] = Field(
+        default_factory=list, max_length=5000
+    )
     prompt: str = Field(min_length=1, max_length=5000)
     example: str = Field(min_length=1, max_length=10000)  # the final email: chosen from the versions, maybe edited
     versions: list[Annotated[str, Field(max_length=10000)]] = Field(default_factory=list, max_length=30)  # AI drafts

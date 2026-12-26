@@ -8,6 +8,7 @@ import { EmailPreview } from "@/components/EmailPreview";
 import { GaziLogo } from "@/components/GaziLogo";
 import { api, errorMessage, readEvents } from "@/lib/api";
 
+type Recipient = { key: string; email: string; firstname: string; lastname: string; company_ids: string };
 type Sender = "instantly" | "personal";
 type Choice = { id: string; name: string };
 type BuyerOption = Choice & { supplier_ids?: string[] };
@@ -87,6 +88,30 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
   const [previewBuyer, setPreviewBuyer] = useState("");
   // The example is written for one selected buyer; the campaign uses the same setup for all of them.
   const buyer = buyers.includes(previewBuyer) ? previewBuyer : (buyers[0] ?? "");
+  const [contacts, setContacts] = useState<Recipient[] | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [contactError, setContactError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  function changeBuyers(ids: string[]) {
+    setSelected([]);
+    setContacts(null);
+    setContactError("");
+    setBuyers(ids);
+  }
+  useEffect(() => {
+    if (!embedded || !buyers.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api<Recipient[]>("/v1/brief-links/buyer-contacts", {
+        method: "POST", body: JSON.stringify({ buyers }), signal: controller.signal,
+      }).then((rows) => {
+        if (!controller.signal.aborted) setContacts(rows);
+      }).catch((err) => {
+        if (!controller.signal.aborted) setContactError(errorMessage(err));
+      });
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [buyers, embedded, refresh]);
   const [leadList, setLeadList] = useState("");
   const [prompt, setPrompt] = useState("");
   const [example, setExample] = useState(""); // the AI's latest draft (types out live)
@@ -174,7 +199,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
     linkRequest.current = null;
     setLoadError(null);
     setSupplier("");
-    setBuyers([]);
+    changeBuyers([]);
     setLeadList("");
     setOptions(null);
     setAttempt((n) => n + 1);
@@ -345,7 +370,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
           supplier: pick(options.suppliers, supplier),
           buyers: buyers.map((id) => pick(options.buyers, id)),
           example_for: pick(options.buyers, buyer),
-          lead_list: pick(options.lead_lists, leadList),
+          ...(embedded ? { recipient_keys: selected } : { lead_list: pick(options.lead_lists, leadList) }),
           prompt: prompt.trim(),
           example: finalEmail.trim(),
           versions,
@@ -372,7 +397,7 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
     {
       title: "Contact list",
       next: "Continue to instructions",
-      ready: Boolean(leadList && (!campaign || (campaign.name.trim() && supplier && buyers.length))),
+      ready: Boolean(campaign ? campaign.name.trim() && supplier && buyers.length && selected.length : leadList),
     },
     { title: "Instructions", next: "Continue to draft", ready: Boolean(prompt.trim()) },
     { title: "Example", next: "Review email", ready: exampleReady },
@@ -580,10 +605,13 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
               supplier={supplier}
               setSupplier={setSupplier}
               buyers={buyers}
-              setBuyers={setBuyers}
+              setBuyers={changeBuyers}
               supplierName={supplierName}
-              leadList={leadList}
-              setLeadList={setLeadList}
+              contacts={contacts}
+              selected={selected}
+              setSelected={setSelected}
+              contactError={contactError}
+              refresh={() => { changeBuyers(buyers); setRefresh((n) => n + 1); }}
             />
           )}
 
@@ -1051,8 +1079,8 @@ export function BriefSurvey({ token: publicToken, campaign }: SurveyProps) {
                 <dd>{supplierName(supplier)}</dd>
                 <dt>Buyers</dt>
                 <dd>{buyers.map((id) => pick(options.buyers, id)?.name).join(", ")}</dd>
-                <dt>Contact list</dt>
-                <dd>{pick(options.lead_lists, leadList)?.name}</dd>
+                <dt>{embedded ? "Recipients" : "Contact list"}</dt>
+                <dd>{embedded ? contacts?.filter((r) => selected.includes(r.key)).map((r) => r.email).join(", ") : pick(options.lead_lists, leadList)?.name}</dd>
                 <dt>Final email</dt>
                 <dd>{finalEmail.split("\n")[0].replace(/^subject:\s*/i, "")}</dd>
               </dl>
@@ -1278,12 +1306,15 @@ function Audience(props: {
   buyers: string[];
   setBuyers: (ids: string[]) => void;
   supplierName: (id: string) => string;
-  leadList: string;
-  setLeadList: (id: string) => void;
+  contacts: Recipient[] | null;
+  selected: string[];
+  setSelected: (keys: string[]) => void;
+  contactError: string;
+  refresh: () => void;
 }) {
   const { campaign, options, error, retry } = props;
   const waiting = !options && !error;
-  const empty = options?.hubspot_connected && (!options.suppliers.length || !options.buyers.length || !options.lead_lists.length);
+  const empty = options?.hubspot_connected && (!options.suppliers.length || !options.buyers.length);
   const missing = options && !options.hubspot_connected;
   const placeholder = (
     <div className="gz-input audience-placeholder" aria-hidden="true">
@@ -1313,7 +1344,7 @@ function Audience(props: {
           <span>
             {error || (missing
               ? <>Connect HubSpot in <a href={`${basePath}/settings`} target="_blank" rel="noopener noreferrer">Settings</a> to select your audience.</>
-              : "Check that HubSpot has suppliers, buyers and a contact list. Then refresh the lists.")}
+              : "Check that HubSpot has suppliers and buyers. Then refresh the lists.")}
           </span>
           <button type="button" className="btn" onClick={retry}>Retry</button>
         </div>
@@ -1334,7 +1365,7 @@ function Audience(props: {
       <div className="audience-row">
         <div>
           <label htmlFor="b-buyers">Buyer companies</label>
-          <p>Choose buyers for the sample email.</p>
+          <p>Choose companies to see their HubSpot contacts.</p>
         </div>
         {options ? (
           <BuyerSelect options={options.buyers} selected={props.buyers} onChange={props.setBuyers}
@@ -1343,16 +1374,36 @@ function Audience(props: {
       </div>
       <div className="audience-row">
         <div>
-          <label htmlFor="b-leads">Contact list</label>
-          <p>This HubSpot list sets the recipients. Buyer selections don’t filter it.</p>
+          <strong id="recipient-label">Recipients</strong>
+          <p>Only checked contacts will be added. Changing buyers clears your selection.</p>
         </div>
-        {options ? (
-          <select id="b-leads" className="gz-input" value={props.leadList} disabled={!options.lead_lists.length}
-            onChange={(e) => props.setLeadList(e.target.value)}>
-            <option value="">Choose a contact list</option>
-            {options.lead_lists.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-        ) : placeholder}
+        <div role="group" aria-labelledby="recipient-label" className="buyer-contacts">
+          {!props.buyers.length ? <p>Select a buyer company first.</p>
+            : props.contactError ? <p role="alert">{props.contactError}</p>
+            : !props.contacts ? <p role="status">Loading HubSpot contacts…</p>
+            : !props.contacts.length ? <p>No eligible email addresses found. Associate a contact with the buyer in HubSpot, then refresh.</p>
+            : <>
+              <div className="contact-summary">
+                <strong aria-live="polite">{props.selected.length} of {props.contacts.length} selected</strong>
+                <button type="button" className="btn btn-quiet" disabled={!props.selected.length} onClick={() => props.setSelected([])}>Clear</button>
+              </div>
+              <div className="contact-choices">
+                {props.contacts.map((r) => (
+                  <label key={r.key}>
+                    <input type="checkbox" checked={props.selected.includes(r.key)}
+                      onChange={(e) => props.setSelected(e.target.checked ? [...props.selected, r.key] : props.selected.filter((k) => k !== r.key))} />
+                    <span>
+                      <strong>{[r.firstname, r.lastname].filter(Boolean).join(" ") || r.email}</strong>
+                      {(r.firstname || r.lastname) && <span>{r.email}</span>}
+                      <small>{r.company_ids.split(",").map((id) => options?.buyers.find((b) => b.id === id)?.name).join(", ")}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </>}
+          {!!props.buyers.length && (props.contacts || props.contactError) &&
+            <button className="btn btn-quiet" type="button" onClick={props.refresh}>Refresh contacts</button>}
+        </div>
       </div>
     </section>
   );

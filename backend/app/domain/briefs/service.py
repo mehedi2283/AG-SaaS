@@ -214,7 +214,7 @@ async def options(
         companies=[Choice(**c) for c in companies],
         suppliers=[Choice(**c) for c in suppliers],
         buyers=[BuyerChoice(**c) for c in buyers],
-        lead_lists=[Choice(**x) for x in lists],
+        lead_lists=[Choice(**x) for x in lists if "unsubscrib" not in x["name"].lower()],
         instantly_accounts=mailboxes,
         gmail_accounts=[],
         models=settings.allowed_models,
@@ -357,6 +357,23 @@ async def _by_list(
     return [c for c in companies if c["id"] in ids] if ids else companies
 
 
+async def buyer_contacts(
+    pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, tenant_id: UUID, buyers: list[str]
+) -> list[dict[str, str]]:
+    async with as_worker(pool, tenant_id) as conn:
+        try:
+            config = await provider_config(conn, crypto, tenant_id, "hubspot")
+        except JobFailed as exc:
+            raise Unprocessable("Connect HubSpot in Settings.", code="hubspot_not_connected") from exc
+    try:
+        rows = await HubSpotClient(http, config["api_key"]).buyer_contacts(buyers)
+    except ProviderError as exc:
+        raise ServiceUnavailable(
+            "Could not load contacts. Check HubSpot access and try again.", code="hubspot_unavailable"
+        ) from exc
+    return [{k: r[k] for k in ("key", "email", "firstname", "lastname", "company_ids")} for r in rows.values()]
+
+
 async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, token: str, body: BriefIn) -> UUID:
     link_id, tenant_id, _ = await _resolve(pool, token)
     if body.sender == "instantly":  # re-check: the page's check can be skipped by posting directly
@@ -370,6 +387,16 @@ async def submit(pool: asyncpg.Pool, crypto: Crypto, http: httpx.AsyncClient, to
         )
         if recent >= _SUBMISSIONS_PER_HOUR:
             raise Unprocessable("Too many submissions from this link. Try again later.", code="brief_rate_limited")
+        internal = await conn.fetchval("select in_app from public.brief_links where id=$1", link_id)
+        if internal:
+            if (
+                body.lead_list
+                or not body.recipient_keys
+                or any(not b.id.isdecimal() or len(b.id) > 40 for b in body.buyers)
+            ):
+                raise Unprocessable("Select individual buyer contacts.", code="invalid_recipients")
+        elif not body.lead_list or body.recipient_keys:
+            raise Unprocessable("Choose a contact list.", code="invalid_list")
         payload = body.model_dump(mode="json", exclude={"signature"})
         payload["has_signature"] = bool(body.signature and body.signature.strip())
         submission_id: UUID = await conn.fetchval(

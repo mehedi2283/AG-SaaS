@@ -13,13 +13,31 @@ from app.core.auth import TenantContext, current_tenant, require_role
 from app.core.config import Settings, app_settings
 from app.core.crypto import Crypto
 from app.domain.briefs import service
-from app.domain.briefs.schemas import BriefLinkCreated, BriefLinkIn, BriefLinkOut, BriefSubmissionOut, SignatureToSender
+from app.domain.briefs.schemas import (
+    BriefLinkCreated,
+    BriefLinkIn,
+    BriefLinkOut,
+    BriefSubmissionOut,
+    BuyerLookup,
+    SignatureToSender,
+)
 from app.domain.campaigns import service as campaigns
 from app.domain.campaigns.schemas import CampaignIn, CampaignOut
 from app.domain.senders.schemas import SenderOut
 from app.queue import JobQueue
 
 router = APIRouter(tags=["client links"])
+
+
+@router.post("/brief-links/buyer-contacts")
+async def buyer_contacts(
+    body: BuyerLookup,
+    ctx: TenantContext = Depends(require_role("admin")),
+    pool: asyncpg.Pool = Depends(get_pool),
+    crypto: Crypto = Depends(get_crypto),
+    http: httpx.AsyncClient = Depends(get_http),
+) -> list[dict[str, str]]:
+    return await service.buyer_contacts(pool, crypto, http, ctx.tenant_id, body.buyers)
 
 
 @router.get("/brief-links")
